@@ -2,12 +2,12 @@ import { CLI_DEFAULT_TIMEOUT_SECONDS, CLI_MAX_SHOWN_IMAGES, CLI_MAX_TIMEOUT_SECO
 import type { SandboxSession } from "eve/sandbox";
 import { defineTool, toolOutput, toolOutputPart } from "eve/tools";
 import { z } from "zod";
+import { fitCommandOutput } from "./long-results";
 
 // One scoped tool per plugin CLI. It starts only the CLI's own programs, and every argument is
 // quoted, so the model gets that program and nothing else: no general shell. The plugin's env
 // vars (credentials) reach only that command, and their values are scrubbed from its output.
 
-const MAX_OUTPUT_CHARS = 20_000;
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const IMAGE_TYPES: Record<string, string> = {
     png: "image/png",
@@ -40,7 +40,7 @@ export function cliTool(cli: PluginCli, pluginId: PluginId, factoryId: string) {
             // `program` passed the allow list above, so it's safe to put in the command.
             const installed = await sandbox.run({ command: `command -v ${program} && mkdir -p out` });
             if (installed.exitCode !== 0) {
-                throw new Error(`${program} isn't installed in this sandbox. Plugin CLIs need the Docker or Vercel sandbox.`);
+                throw new Error(`${program} isn't installed in this sandbox. Rebuild the agent so its sandbox template installs it.`);
             }
             const quotedArgs = command.map(shellQuote);
             let result;
@@ -59,24 +59,39 @@ export function cliTool(cli: PluginCli, pluginId: PluginId, factoryId: string) {
             const shown = await readImages(sandbox, show);
             return {
                 exitCode: result.exitCode,
-                stdout: truncate(redact(result.stdout, secretValues)),
-                stderr: truncate(redact(result.stderr, secretValues)),
+                stdout: await fitCommandOutput(ctx, redact(result.stdout, secretValues), "stdout"),
+                stderr: await fitCommandOutput(ctx, redact(result.stderr, secretValues), "stderr"),
                 images: shown.images,
                 notes: shown.notes,
             };
         },
-        toModelOutput(output) {
-            const text = commandText(output);
-            if (output.images.length === 0) {
-                return output.exitCode === 0 ? toolOutput.text(text) : toolOutput.errorText(text);
-            }
-            const imageParts = output.images.flatMap((image) => [
-                toolOutputPart.text(`${image.path}:`),
-                toolOutputPart.file(image.base64, { mediaType: image.mediaType }),
-            ]);
-            return toolOutput.content([toolOutputPart.text(text), ...imageParts]);
-        },
+        toModelOutput: commandModelOutput,
     });
+}
+
+type CommandOutput = {
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+    images: {
+        path: string;
+        mediaType: string;
+        base64: string;
+    }[];
+    notes: string[];
+};
+
+// Shared with run_code: the output as text, then each shown image after its path.
+export function commandModelOutput(output: CommandOutput) {
+    const text = commandText(output);
+    if (output.images.length === 0) {
+        return output.exitCode === 0 ? toolOutput.text(text) : toolOutput.errorText(text);
+    }
+    const imageParts = output.images.flatMap((image) => [
+        toolOutputPart.text(`${image.path}:`),
+        toolOutputPart.file(image.base64, { mediaType: image.mediaType }),
+    ]);
+    return toolOutput.content([toolOutputPart.text(text), ...imageParts]);
 }
 
 // Read fresh on every call, so a changed value applies right away and nothing caches it.
@@ -110,7 +125,7 @@ function shellQuote(arg: string) {
     return `'${escaped}'`;
 }
 
-async function readImages(sandbox: SandboxSession, paths: string[]) {
+export async function readImages(sandbox: SandboxSession, paths: string[]) {
     const images = [];
     const notes = [];
     for (const path of paths) {
@@ -141,15 +156,7 @@ async function readImages(sandbox: SandboxSession, paths: string[]) {
     };
 }
 
-function truncate(text: string) {
-    if (text.length <= MAX_OUTPUT_CHARS) {
-        return text;
-    }
-    const kept = text.slice(-MAX_OUTPUT_CHARS);
-    return `[earlier output cut]\n${kept}`;
-}
-
-function commandText(output: { exitCode: number; stdout: string; stderr: string; notes: string[] }) {
+function commandText(output: CommandOutput) {
     const sections = [];
     if (output.stdout) {
         sections.push(output.stdout.trimEnd());

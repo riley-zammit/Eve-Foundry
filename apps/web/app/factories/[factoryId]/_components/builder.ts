@@ -5,8 +5,8 @@ import { isPluginId, PLUGINS, type AgentData, type FactoryData, type ToolGate } 
 export type Collection = "agents" | "skills" | "connections" | "tools" | "channels" | "schedules";
 
 // What the inspector shows. null means the orchestrator.
-// Plugins are catalog entries, not saved entities, so they stay out of `Collection`.
-// A plugin tool's id is its tool name.
+// Plugins are built-in or installed from the plugin catalog, and share one section, so they stay
+// out of `Collection`. A plugin tool's id is its tool name.
 export type Selection = {
     collection: Collection | "connectionTools" | "plugins" | "pluginTools";
     id: string;
@@ -28,7 +28,8 @@ export function gateDetail(gate: ToolGate | undefined) {
 }
 
 // A library item that can be dropped onto an agent.
-// Plugins are catalog ids. A connection tool id is `${connectionId}:${toolName}`.
+// Plugins are built-in plugin ids or installed plugin ids. A connection tool id is
+// `${connectionId}:${toolName}`.
 export type LibraryItem = {
     collection: "skills" | "plugins" | "connections" | "tools" | "connectionTools";
     id: string;
@@ -67,12 +68,17 @@ export function attachedItems(agent: AgentData, factory: FactoryData, catalogs: 
         id,
         name,
     }));
-    const pluginIds = agent.plugins.filter(isPluginId);
-    const pluginItems = pluginIds.map((pluginId) => ({
-        collection: "plugins" as const,
-        id: pluginId,
-        name: PLUGINS[pluginId].title,
-    }));
+    const pluginItems = agent.plugins.flatMap((pluginId) => {
+        const title = pluginTitle(factory, pluginId);
+        if (title === null) {
+            return [];
+        }
+        return [{
+            collection: "plugins" as const,
+            id: pluginId,
+            name: title,
+        }];
+    });
     const toolItems = tools.map(({ id, name }) => ({
         collection: "tools" as const,
         id,
@@ -93,6 +99,15 @@ export function attachedItems(agent: AgentData, factory: FactoryData, catalogs: 
         }));
     });
     return [...skillItems, ...pluginItems, ...toolItems, ...connectionItems, ...connectionToolItems];
+}
+
+// Null for a plugin that's gone, like one removed from the factory.
+export function pluginTitle(factory: FactoryData, pluginId: string) {
+    if (isPluginId(pluginId)) {
+        return PLUGINS[pluginId].title;
+    }
+    const installed = factory.installedPlugins.find((plugin) => plugin.id === pluginId);
+    return installed?.title ?? null;
 }
 
 export const ITEM_COLORS = {

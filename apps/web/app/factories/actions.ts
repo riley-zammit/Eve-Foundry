@@ -4,6 +4,7 @@ import {
     CHANNEL_KINDS,
     DEFAULT_MODEL,
     isPluginId,
+    type InstalledPluginData,
     isPrebuiltTool,
     isResultApproval,
     isServiceId,
@@ -26,9 +27,10 @@ import {
     type ToolGate,
 } from "@foundry/factory";
 import { signOut } from "@foundry/factory/auth";
-import { getDb } from "@foundry/factory/db";
+import { attachablePluginIds, getDb, installPlugin, uninstallPlugin } from "@foundry/factory/db";
 import { deletePluginSecret, storePluginSecret } from "@foundry/factory/secrets";
 import { redirect } from "next/navigation";
+import { listCatalogPlugins, loadPluginContents } from "./plugin-catalog";
 
 // A factory starts as its orchestrator with the starter tools, plus the web chat channel.
 export async function createFactory(formData: FormData) {
@@ -106,7 +108,7 @@ export async function saveAgent(factoryId: string, agent: AgentData) {
         description: agent.description,
         model: agent.model,
         instructions: agent.instructions,
-        plugins: agent.plugins.filter(isPluginId),
+        plugins: await attachablePluginIds(factoryId, agent.plugins),
         y: agent.y,
     };
     const upsertAgent = db.agent.upsert({
@@ -348,6 +350,43 @@ export async function deleteItem(factoryId: string, collection: "agents" | "skil
     if (collection === "schedules") {
         await db.schedule.deleteMany({ where });
     }
+}
+
+// Returned rather than thrown: Next hides a thrown error's message in production.
+export type AddPluginResult = { plugin: InstalledPluginData } | { error: string };
+
+// Copies a catalog plugin's skills into the factory. The listing is looked up here, so only the
+// catalog's plugins can be added. Adding one again picks up its latest skills.
+export async function addPlugin(factoryId: string, catalogId: string): Promise<AddPluginResult> {
+    const catalog = await listCatalogPlugins();
+    const listing = catalog.items.find((item) => item.id === catalogId);
+    if (!listing) {
+        return { error: "This plugin isn't in the catalog anymore." };
+    }
+    let contents;
+    try {
+        contents = await loadPluginContents(listing);
+    } catch (error) {
+        return { error: error instanceof Error ? error.message : "Couldn't read this plugin." };
+    }
+    if (contents.skills.length === 0 && contents.servers.length === 0) {
+        const leftOut = contents.leftOut.length > 0 ? ` It only has ${contents.leftOut.join(", ")}.` : "";
+        return { error: `${listing.title} has nothing Foundry can use yet.${leftOut}` };
+    }
+    const plugin = await installPlugin(factoryId, {
+        sourceId: listing.id,
+        title: listing.title,
+        description: listing.summary,
+        author: listing.author,
+        detailsUrl: listing.detailsUrl,
+        ...contents,
+    });
+    return { plugin };
+}
+
+// Agents that list the plugin lose it. Connections made for its servers stay in the library.
+export async function removePlugin(factoryId: string, pluginId: string) {
+    await uninstallPlugin(factoryId, pluginId);
 }
 
 const MAX_SECRET_LENGTH = 16_384;

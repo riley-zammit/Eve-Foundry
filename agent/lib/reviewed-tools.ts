@@ -113,7 +113,7 @@ export const reviewedGenerateVideo = defineWorkflowTool({
 
 // Runs in the workflow body. With no one to ask, the result goes through. `toolName` is the
 // name the agent called, so each library tool asks under its own name.
-async function acceptResult<T>(ctx: WorkflowToolContext, output: T) {
+export async function acceptResult<T>(ctx: WorkflowToolContext, output: T) {
     const answer = await ctx.ask({
         prompt: `${ctx.toolName} has already run. Accept this result before the agent continues?`,
         display: "confirmation",

@@ -11,6 +11,9 @@ import {
     toolGate,
     type AgentConfig,
     type FactoryData,
+    type InstalledPluginData,
+    type PluginServer,
+    type PluginSkill,
     type SignInStatus,
     type ToolGate,
 } from "./index";
@@ -85,6 +88,7 @@ export async function getFactory(factoryId: string): Promise<FactoryData | null>
                     name: true,
                 },
             },
+            installedPlugins: byCreation,
         },
     });
     if (!factory) {
@@ -155,8 +159,116 @@ export async function getFactory(factoryId: string): Promise<FactoryData | null>
         tools,
         toolGates: gatesFromRows(factory.toolGates),
         pluginSecrets,
+        installedPlugins: factory.installedPlugins.map(installedPluginData),
         folders: parseFolders(factory.folders),
     };
+}
+
+// --- Plugins from the plugin catalog ---
+
+// Adding a listing again replaces its copy, so it picks up the plugin's latest skills.
+export async function installPlugin(factoryId: string, plugin: Omit<InstalledPluginData, "id">): Promise<InstalledPluginData> {
+    const fields = {
+        title: plugin.title,
+        description: plugin.description,
+        author: plugin.author,
+        detailsUrl: plugin.detailsUrl,
+        skills: plugin.skills,
+        servers: plugin.servers,
+        leftOut: plugin.leftOut,
+    };
+    const row = await getDb().installedPlugin.upsert({
+        where: { factoryId_sourceId: { factoryId, sourceId: plugin.sourceId } },
+        create: {
+            ...fields,
+            factoryId,
+            sourceId: plugin.sourceId,
+        },
+        update: fields,
+    });
+    return installedPluginData(row);
+}
+
+// Agents list the plugin by id without a foreign key, so it comes off them here.
+export async function uninstallPlugin(factoryId: string, pluginId: string) {
+    const db = getDb();
+    const users = await db.agent.findMany({
+        where: {
+            factoryId,
+            plugins: { has: pluginId },
+        },
+        select: {
+            id: true,
+            plugins: true,
+        },
+    });
+    const detachAll = users.map((agent) => db.agent.update({
+        where: { id: agent.id },
+        data: { plugins: agent.plugins.filter((id) => id !== pluginId) },
+    }));
+    const deletePlugin = db.installedPlugin.deleteMany({
+        where: {
+            id: pluginId,
+            factoryId,
+        },
+    });
+    await db.$transaction([...detachAll, deletePlugin]);
+}
+
+// The plugin ids an agent can list: built-in plugins, and this factory's installed ones.
+export async function attachablePluginIds(factoryId: string, pluginIds: string[]) {
+    const installed = await getDb().installedPlugin.findMany({
+        where: {
+            factoryId,
+            id: { in: pluginIds },
+        },
+        select: { id: true },
+    });
+    const installedIds = installed.map(({ id }) => id);
+    return pluginIds.filter((id) => isPluginId(id) || installedIds.includes(id));
+}
+
+type InstalledPluginRow = {
+    id: string;
+    sourceId: string;
+    title: string;
+    description: string;
+    author: string;
+    detailsUrl: string | null;
+    skills: unknown;
+    servers: unknown;
+    leftOut: string[];
+};
+
+function installedPluginData(row: InstalledPluginRow): InstalledPluginData {
+    return {
+        id: row.id,
+        sourceId: row.sourceId,
+        title: row.title,
+        description: row.description,
+        author: row.author,
+        detailsUrl: row.detailsUrl,
+        skills: parsePluginSkills(row.skills),
+        servers: parsePluginServers(row.servers),
+        leftOut: row.leftOut,
+    };
+}
+
+// Only the install action writes these, but they arrive as JSON, so drop anything malformed.
+function parsePluginSkills(value: unknown): PluginSkill[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value.filter((skill) => typeof skill?.name === "string" && typeof skill.description === "string" && typeof skill.content === "string");
+}
+
+function parsePluginServers(value: unknown): PluginServer[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const wellFormed = value.filter((server) => typeof server?.name === "string" && typeof server.url === "string" && typeof server.needsApiKey === "boolean");
+    // A service that left Foundry drops out.
+    return wellFormed.filter((server) => server.service === null || isServiceId(server.service));
 }
 
 export async function loadToolGates(factoryId: string): Promise<Record<string, ToolGate>> {
@@ -203,18 +315,33 @@ function gatesFromRows(rows: { toolKey: string; run: string; result: string; cri
 // The model a reviewed tool runs, found by the name the agent called. A workflow can't close over
 // a tool's settings, so its step reads them here.
 export async function loadToolModel(factoryId: string, toolName: string) {
+    const tool = await findLibraryTool(factoryId, toolName);
+    return tool.model;
+}
+
+// The model and gate for a workflow tool that reads its own settings, such as delegate.
+export async function loadToolSettings(factoryId: string, toolName: string) {
+    const tool = await findLibraryTool(factoryId, toolName);
+    const gate = await loadToolGate(factoryId, tool.id);
+    return {
+        model: tool.model,
+        gate,
+    };
+}
+
+async function findLibraryTool(factoryId: string, toolName: string) {
     const tool = await getDb().tool.findUnique({ where: { factoryId_name: { factoryId, name: toolName } } });
     const [resolved] = tool ? resolveTool(tool) : [];
     if (!resolved) {
         throw new Error(`${toolName} isn't in this factory's library.`);
     }
-    return resolved.model;
+    return resolved;
 }
 
 // What the runtime reads each turn: every agent in the factory with its attachments resolved.
 // TODO: scope to the caller once Foundry has accounts.
 export async function loadFactoryConfig(factoryId: string): Promise<AgentConfig[]> {
-    const [agents, toolGates] = await Promise.all([
+    const [agents, toolGates, installedPlugins] = await Promise.all([
         getDb().agent.findMany({
             where: { factoryId },
             include: {
@@ -239,13 +366,24 @@ export async function loadFactoryConfig(factoryId: string): Promise<AgentConfig[
             },
         }),
         loadToolGates(factoryId),
+        getDb().installedPlugin.findMany({
+            where: { factoryId },
+            select: {
+                id: true,
+                skills: true,
+            },
+        }),
     ]);
     return agents.map((agent) => {
-        const skills = agent.skills.map(({ skill }) => ({
+        const factorySkills = agent.skills.map(({ skill }) => ({
             name: skill.name,
             description: skill.description || "Load when relevant.",
             content: skill.content,
         }));
+        // After the factory's own skills, so a plugin's skill wins a name clash.
+        const attachedPlugins = installedPlugins.filter((plugin) => agent.plugins.includes(plugin.id));
+        const pluginSkills = attachedPlugins.flatMap((plugin) => parsePluginSkills(plugin.skills));
+        const skills = [...factorySkills, ...pluginSkills];
         const mcpLinks = agent.connections.filter(({ connection }) => connection.service === null && isAllowedMcpUrl(connection.url));
         const mcps = mcpLinks.map(({ connection, restrictTools, allowedTools }) => ({
             id: connection.id,

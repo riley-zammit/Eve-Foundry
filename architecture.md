@@ -9,11 +9,11 @@ One shared, multi-tenant eve deployment serves every factory. Factories are data
 | Model (root + each subagent) | dynamic `model` / dynamic subagent `defineAgent` | Yes |
 | Instructions | dynamic `defineInstructions` | Yes |
 | Skills | dynamic `defineSkill` map | Yes |
-| MCPs / APIs | dynamic `defineMcpClientConnection` / `defineOpenAPIConnection` | Yes |
+| MCPs | our own deferred tools per server tool, offered through dynamic tools | Yes |
 | Services (Gmail, Calendar, Sheets) | our own tools in the runtime, offered through dynamic tools | Yes (add/sign in only) |
 | Tools (web_fetch, …) | templates shipped in runtime, library rows per factory via dynamic tools | Yes (add/config only) |
 | Plugins (CLI tools + skills) | catalog in code, CLIs baked into the sandbox template | Yes (toggle/config only) |
-| Custom code tools | user code runs in the sandbox via a generic tool | Yes |
+| Custom code | `run_code` on every agent: model-written Python or JavaScript in the offline sandbox | No (always on) |
 | Schedules | `defineDynamicSchedules` (experimental) | Yes |
 | Subagents | pre-declared generic slots | Partly |
 | Channels | all channels shipped, gated per factory | Partly |
@@ -24,14 +24,16 @@ Later: compile a factory's config into a standalone eve project for export or de
 - **Build-time vs runtime:** tool code, subagent directories, and channels are fixed at build time. Users configure and compose; they don't ship code into the runtime.
 - **Subagents:** use a fixed number of generic slots (`agent/subagents/subagent_N/`) whose files are all dynamic. Slot count and nesting depth are capped. A deeper or larger setup can call another factory as a remote agent.
 - **Channels:** every channel is installed; a factory's enabled flag gates incoming messages in channel auth/hooks. v1 uses Foundry-owned bots (e.g., one Slack app across many workspaces, with a bot token per `teamId`). Bring-your-own bots later need custom channels with per-factory routes.
-- **User MCPs:** supported. Credentials are resolved in `auth.getToken`, never put in memos, prompts, or the sandbox. Block private/metadata IPs and require https. Set `instanceKey` per configured MCP. Treat MCP tools as untrusted and use approvals for writes.
+- **User MCPs:** supported. Credentials are read for each call, never put in memos, prompts, or the sandbox. Block private/metadata IPs and require https. Treat MCP tools as untrusted and use approvals for writes.
+- **No network in the sandbox:** every session's Vercel Sandbox is `deny-all`, on localhost too, because the model writes the code that runs there. Data gets in only as files our tools write. Network access goes through connections and tools, which run in the agent runtime.
+- **Long results:** like pi, the model sees at most 2000 lines or 50KB of a tool result. See [Long results](#long-results).
 - **Connection sign-in:** happens in the builder, never in a chat, so agents never handle tokens and scheduled turns can use the sign-in. A sign-in belongs to the connection, not to whoever is chatting (`principalType: "app"`). See [Connection sign-in](#connection-sign-in).
 - **Tenant isolation:** all config loading goes through one tenant-scoped loader. A bug there leaks data across factories, so test it heavily.
 - **Shared blast radius:** a bad deploy affects every tenant, and deploys reset memo caches. Per-tenant quotas protect against noisy neighbors and feed token billing.
 - **Prompt cache:** switching models mid-session reduces cache reuse.
 - **Single user (descoped):** no accounts or ownership checks. Anyone who can reach the app can edit and chat with any factory, so don't expose it publicly yet. Factories are still isolated from each other.
 - **`web_search` per factory:** eve's `web_search` is a provider tool and can only be static, so it can't be switched on per factory. Ours is a `defineTool` that runs the same AI Gateway Exa search (see [Tool templates](#tool-templates-code)).
-- **Browser per factory:** eve's `@eve/agent-browser` is an extension, and a mounted extension gives every factory its tools. We import its tool definitions instead and offer them through dynamic tools as the Browser plugin. Unmounted, they run with the package's default settings.
+- **Browser, the one sandbox with internet:** the opt-in Browser plugin runs Chromium in a second Vercel Sandbox per session with full internet access, apart from the offline one. Nothing crosses from the offline sandbox into it, so websites only see what the model types into the browser tools. Prompt injection can still lead the model to type in data from connections or the conversation, so the plugin carries a warning, the builder asks before adding it, and its tools can be gated. See [Browser](#browser).
 
 ## Implementation (v1)
 - **Layout:** npm workspaces. The root is the eve agent (`agent/`). `apps/web` is the Next.js builder. `packages/factory` holds the Prisma schema and client, the shared types and constants (`src/index.ts`), the database reads (`src/db.ts`), secret encryption (`src/secrets.ts`), and connection sign-in (`src/auth/`).
@@ -39,7 +41,7 @@ Later: compile a factory's config into a standalone eve project for export or de
 - **Hosting:** Next.js hosts the agent (`withEve`, `eveRoot: "../.."`). The builder's chat calls `/eve/v1/*` on the same origin.
 - **Factory selection:** the chat sends an `x-foundry-factory` header. The eve channel's `onMessage` checks that the factory exists and copies its ID into the session's auth attributes. Dynamic files read it from `auth.initiator`, so it's pinned for the whole session and inherited by subagent sessions.
 - **Live edits:** the builder autosaves. The agent memoizes the factory per turn, so edits apply from the next message.
-- **Wired up:** model, instructions, skills, library tools from templates (`web_fetch`, `web_search`, `decide`, `generate_image`, `generate_video`), plugins (see [Sandboxes](#sandboxes)), MCP connections (https only, no localhost or IP literals), service connections (see [Services](#services)), and 3 subagent slots, one level deep. `defaultTools` is off, so a factory only gets the tools attached to it.
+- **Wired up:** model, instructions, skills, library tools from templates (`web_fetch`, `web_search`, `decide`, `generate_image`, `generate_video`, `delegate`), plugins (see [Sandboxes](#sandboxes)), MCP connections (https only, no localhost or IP literals; see [MCP tools](#mcp-tools)), service connections (see [Services](#services)), and 3 subagent slots, one level deep. `defaultTools` is off, so a factory only gets the tools attached to it.
 - **Connector catalog:** the Connections **+** opens one list of services from two sources (`apps/web/app/factories/connector-catalog/`). The picker never says which source a service came from.
   - **Vercel Connect:** its MCP services that someone can sign in to from the builder (about 560). About 520 use Connect's own OAuth client. The rest, like Shop and PagerDuty, are listed by Connect as needing an API key or an OAuth app of our own, but their servers pass Foundry's own sign-in discovery (`canSignInWithoutConnect`). Finding them needs Connect's per-service detail, which needs a Vercel login, so they're a committed snapshot refreshed with `npm run sync:connect` in `apps/web`.
   - **Foundry's services:** Gmail, Google Calendar, and Google Sheets, from `packages/factory/src/services.ts`. They win over a same-named entry from the other sources. See [Services](#services).
@@ -60,7 +62,7 @@ One module, `packages/factory/src/auth/` (`@foundry/factory/auth`), handles ever
 
 - **Flow:** the inspector's Sign in button opens `/oauth/start` in a popup. It discovers the server (401 `WWW-Authenticate`, RFC 9728 resource metadata, then RFC 8414/OIDC metadata), keeps the attempt (PKCE verifier, client, state) in an encrypted, httpOnly cookie scoped to the callback, and redirects to the consent page. `/oauth/callback` exchanges the code, stores the credential, and tells the builder over the `foundry:sign-in` BroadcastChannel. The builder only ever sees a `SignInStatus`.
 - **Safety:** every URL a server hands back must pass `isAllowedMcpUrl`, and nothing follows redirects. The issuer must match its metadata, and the resource must be a prefix of the server URL. Tokens are only sent to the exact URL that signed in. Saving a new URL signs the connection out, and deleting a connection revokes its Connect grant.
-- **Runtime:** `agent/lib/factory.ts` gives signed-in connections `auth: { principalType: "app", getToken, evict }`. `getToken` calls `connectionToken`, which refreshes under a `SELECT … FOR UPDATE` row lock, so concurrent turns refresh once. Servers that rotate refresh tokens revoke the whole grant when an old one is reused. A rejected refresh sets `needsReconnect`, and calls then fail with `ConnectionAuthorizationFailedError` (`signed_out`) until someone signs in again. `instanceKey` includes `signedInAt`, so a new sign-in gets a fresh client.
+- **Runtime:** `agent/lib/mcp-tools.ts` reads the token with `connectionToken` for each list and call. It refreshes under a `SELECT … FOR UPDATE` row lock, so concurrent turns refresh once. Servers that rotate refresh tokens revoke the whole grant when an old one is reused. A rejected token is forgotten and the call retried once; after that, and after a rejected refresh (`needsReconnect`), calls fail telling the model someone must sign in again from the builder.
 - **Coverage:** all 50 OAuth servers in the ClawHub catalog passed discovery. 16 accept a client metadata document and 34 need dynamic registration.
 
 ### Services
@@ -272,7 +274,7 @@ erDiagram
 | `generate_image` | our `defineTool` calling `generateImage` | image, default `openai/gpt-image-2` | Text to image, or edits with up to 4 sandbox images as references. Saves to `/workspace/out/` and shows the model each image up to 3 MiB. |
 | `generate_video` | our `defineTool` calling `experimental_generateVideo` | video, default `google/veo-3.1-fast-generate-001` | Text to video, or a sandbox image as the first frame. Up to 15 seconds. Saves to `/workspace/out/` and returns the path; the model can't watch it. Runs inside the model step and waits up to 10 minutes. |
 
-The browser is a plugin, not a tool template; see [Plugins](#plugins).
+Running code is a plugin, not a tool template; see [Plugins](#plugins).
 
 **Generated files** go to the sandbox, so other tools can use them: the image plugin can edit an image, and `generate_video` can animate one. Names carry a time suffix, so a later call never overwrites an earlier one. The person can't see them yet, because the chat renders no files.
 
@@ -366,7 +368,7 @@ Each agent's config is read by the files for its slot: the root `agent/` files f
 | `instructions` | `instructions/factory.ts` | `defineInstructions` (system role) |
 | `skills[]` | `skills/factory.ts` | map of `defineSkill` |
 | `tools[]` | `tools/factory.ts` | map of eve built-in tools |
-| `mcps[]` | `connections/factory.ts` | map of `defineMcpClientConnection`, `instanceKey` = `factoryId:slot:name` |
+| `mcps[]` | `tools/factory.ts` | deferred `defineTool` per allowed server tool, named `<connection>__<tool>`, listed once per turn |
 | `services[]` | `tools/factory.ts` | `defineTool` per allowed service tool, named `<connection>__<tool>` |
 | subagent `name`, `description`, `model` | `subagents/subagent_N/agent.ts` | `defineAgent`, or `null` when the slot is empty |
 | `Channel.enabled` (planned) | channel auth/`onMessage` | rejects messages for disabled channels |
@@ -385,7 +387,7 @@ Session state, which eve keeps:
 
 ## Development
 ### Setup
-- **Postgres:** Postgres 17 from Homebrew on `localhost:5432`, database `foundry`. `DATABASE_URL` lives in the root `.env.local`. `apps/web/.env.local` is a symlink to it. Both are gitignored, so recreate them on a new machine.
+- **Postgres:** Neon Postgres `foundry-dev` (iad1, free plan), provisioned through the Vercel Marketplace and connected to the `eve-foundry` project's Development environment. `vercel env pull .env.local` writes `DATABASE_URL` (pooled, used by the app) and `DATABASE_URL_UNPOOLED` (direct, used by `prisma migrate` and the tests' `foundry_test` database) into the root `.env.local`. `apps/web/.env.local` is a symlink to it. Both are gitignored, so recreate them on a new machine.
 - **Commands:** `npm install`, then `npm run db:migrate` (migrates and regenerates the Prisma client), then `npm run dev:web` (Next.js plus the eve agent). Pick a free port with `-p`; 3123 is taken by an unrelated server on this machine.
 - **`FOUNDRY_SECRETS_KEY`:** in `.env.local`, 32 random bytes in base64 (`openssl rand -base64 32`). Needed in every environment; changing it makes stored plugin secrets unreadable.
 - **Google sign-in (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`):** Without them, service connections can be added but not signed in to. Set them up once in a Google Cloud project:
@@ -426,15 +428,28 @@ Session state, which eve keeps:
   6. Fixing lint.
 
 ## Sandboxes
-For the time being, we wrap sandbox capabilities in tools. There's no general `bash`: the agent can only start programs a plugin allows.
+Each session gets its own Vercel Sandbox (`agent/sandbox.ts`), in production and on localhost, opened with `networkPolicy: "deny-all"`. A declared subagent falls back to eve's default sandbox, which has network access, never to the root's, so each helper slot re-exports the root's sandbox file and gets its own sandbox set up the same way. Nothing in it can reach the internet, so model-written code can't send data anywhere. The build's `prepare` has network access and bakes in every plugin's packages plus a Python venv (`CODE_PYTHON_PACKAGES`). Running it locally needs a linked Vercel project.
+
+We wrap sandbox capabilities in tools. There's no general `bash`: the agent starts only programs a plugin allows, or runs a script through `run_code`.
+
+### Running code
+Every agent has `run_code` and its `running_code` skill (`packages/factory/src/code.ts`), so it can always work on data too big to read. `agent/lib/run-code.ts` writes the script to `/workspace/.code/` and runs it with the venv's Python or with Node as an ES module. Files persist between calls; nothing else does. `show` returns images it made, like a CLI's. It never asks for approval: it's offline and only touches sandbox files. `run_code` is a reserved name for library tools.
+
+### Long results
+Like pi, the model sees at most 2000 lines or 50KB of a tool result (`agent/lib/long-results.ts`).
+- **Data** (service, MCP, and browser tools) keeps its start. The full result is saved to `/workspace/.results/<tool>-<callId>.json`, and the cut result names the file and points at `run_code`. If saving fails, the model is told to ask for less.
+- **Command output** (`run_code`, plugin CLIs) keeps its end, where errors land, and is always saved, since the command already ran in the sandbox.
+- **Not covered:** `web_fetch` (eve already caps it), the reviewed (result-approval) workflow versions of library tools, and `delegate`.
+
+### MCP tools
+eve's MCP connections have no hook for a tool's result, so `agent/lib/mcp-tools.ts` replaces them with our own tools. Each turn it lists every visible server's tools (`packages/factory/src/mcp.ts`, a small Streamable HTTP client the builder also uses) and makes one deferred `defineTool` per allowed tool, named `<connection>__<tool>` and gated by `connectionId:tool` like service tools. Deferred tools aren't named in context, so the agent's instructions list its connections and point at `eve__search`. A server that can't list its tools becomes one tool under the connection's name that explains why.
 
 ### Plugins
 A plugin bundles sandbox CLIs with the skills that teach an agent to use them. It's one library item: dragging it onto an agent attaches all of it, and the library row expands to show what's inside.
 
-- **Catalog:** `packages/factory/src/plugins.ts`, in code like tool templates. `Agent.plugins` stores the ids. Today: `image_editing` (ImageMagick), `video_editing` (ffmpeg), and `browser` (eve's agent-browser). None needs credentials yet.
-- **Install:** `agent/sandbox.ts` installs every plugin's apt packages in the template's `prepare`, so sessions start with them, plus agent-browser and Chromium on apt or dnf images. Adding a plugin means a rebuild. just-bash (dev without Docker) skips the install, and the tools say the program isn't installed.
-- **Tools:** a plugin brings CLIs, typed tools, or both. Each CLI becomes one `defineTool` (`agent/lib/plugin-tools.ts`). It takes `command: string[]`, checks the program against the CLI's allow list, and single-quotes every argument, so there's no shell to escape into. `show` returns output images to the model. Typed tools are a package's own definitions, listed by name in the catalog with a one-line summary for the builder.
-- **Browser:** the 28 tools eve's agent-browser lists every turn, renamed `browser_<tool>` (`agent/lib/browser-tools.ts`). Its debugging tools and file upload are left out. One browser per sandbox and no domain allow list, the package's defaults. eve hides screenshots from the model for a chat to show instead; ours renders no images yet, so `browser_screenshot` shows them to the model. Pinned to `@eve/agent-browser@0.1.0`, the last release that accepts eve `1.0.0-rc.18`; upgrade it with eve. A tool installs agent-browser itself when the template doesn't have it.
+- **Catalog:** `packages/factory/src/plugins.ts`, in code like tool templates. `Agent.plugins` stores the ids. Today: `image_editing` (ImageMagick), `video_editing` (ffmpeg), and `browser` (see [Browser](#browser)). None needs credentials yet.
+- **Install:** `agent/sandbox.ts` installs every plugin's apt packages in the snapshot's `prepare`, so sessions start with them. Adding a plugin means a rebuild.
+- **Tools:** each CLI becomes one `defineTool` (`agent/lib/plugin-tools.ts`). It takes `command: string[]`, checks the program against the CLI's allow list, and single-quotes every argument, so there's no shell to escape into. `show` returns output images to the model.
 - **Skills:** added after the factory's own skills, so a plugin skill wins a name clash.
 - **Gates:** keyed by tool name (`ffmpeg`). Only "before it runs" for now; result review needs a top-level workflow tool per CLI.
 - **Inspector:** clicking a plugin lists each tool exactly as the model gets it: description, inputs, allowed programs, packages. One source, `cliToolSpec`, feeds both the tool and the panel.
@@ -443,8 +458,11 @@ A plugin bundles sandbox CLIs with the skills that teach an agent to use them. I
   - **Trade-off:** env + DB leak = everything leaks; no audit; rotation needs a re-encrypt (`v1.` prefix). Upgrade path: KMS via Vercel OIDC inside `secrets.ts`. Vercel env vars ruled out (shared, deploy-time, size-limited).
   - **Flow:** builder is write-only (sees names, never values). Each call loads fresh, passes env to that command only, redacts values in output, fails naming any missing var.
   - **Per CLI:** prefer Vercel Connect where supported (`gh`; `principalType: "app"` for schedules). Block leaky subcommands (`auth`, `config`, `alias`, `extension`). Never run the CLI's own login.
-  - **Later:** Vercel Sandbox network-policy header transform, so the CLI never holds the secret.
+  - **Later:** a CLI that needs the network would need a per-domain allow rule with a header transform. That opens the domain to `run_code` too, so it needs its own decision.
 - **Not built yet:** returning output files to the person in the chat (it renders no files today), and live Homebrew search for long-tail CLIs, installed on first use.
+
+### Browser
+The opt-in `browser` plugin is the one exception to the offline sandbox. Its tools are eve's agent-browser tools, renamed `browser_<tool>` (`agent/lib/browser-tools.ts`), and they run in a second Vercel Sandbox per session with full internet access, not in the session's own. Each browser sandbox starts from a snapshot with Chromium installed, which the first call after an agent-browser upgrade builds in a minute or two. It shuts down after 15 minutes without a call, and open pages go with it. Nothing crosses from the offline sandbox into the browser, so websites only see what the model types into the tools. Screenshots come back as images, and long results are saved in the offline sandbox for `run_code`. The page-JavaScript tool is left out. Prompt injection can still trick the model into typing in data from connections or the conversation. So the plugin shows a warning, the builder asks before adding it to an agent, and each tool can be gated. Browser sandboxes aren't stopped when a turn ends or deleted when a session ends yet.
 
 ## Monetization
 Hosted version is free. We'll try to monetize on tokens. We WILL provide bring-your-own API key, but recommend against it for the legitimate reason that you'll lock yourself in to less model selection, meaning you can't easily optimize model use for specific use cases

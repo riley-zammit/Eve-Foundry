@@ -25,6 +25,7 @@ export function canvasActivity(input: {
     connections: { id: string; name: string }[];
     skills: { id: string; name: string }[];
     tools: { id: string; name: string }[];
+    installedPlugins: { id: string; skills: { name: string }[] }[];
     slots: number[];
 }): { orchestrator: Highlight | null; orchestratorChips: Record<string, Highlight>; slots: Record<number, SlotActivity> } {
     const emptySlots = Object.fromEntries(input.slots.map((slot) => [slot, emptySlot()]));
@@ -171,8 +172,10 @@ function childPartsFor(agents: Readonly<Record<string, ConversationAgentSession>
 
 type Named = { id: string; name: string }[];
 
-function chipHighlights(parts: readonly EveToolPart[], library: { connections: Named; skills: Named; tools: Named }) {
-    const { connections, skills, tools } = library;
+type InstalledPlugins = { id: string; skills: { name: string }[] }[];
+
+function chipHighlights(parts: readonly EveToolPart[], library: { connections: Named; skills: Named; tools: Named; installedPlugins: InstalledPlugins }) {
+    const { connections, skills, tools, installedPlugins } = library;
     const chips: Record<string, Highlight> = {};
     for (const part of parts) {
         const highlight = highlightOf(part.state);
@@ -185,7 +188,8 @@ function chipHighlights(parts: readonly EveToolPart[], library: { connections: N
             if (skill) {
                 raise(chips, `skills:${skill.id}`, highlight);
             }
-            const pluginId = pluginOfSkill(capability.name);
+            const installed = installedPlugins.find((plugin) => plugin.skills.some((item) => item.name === capability.name));
+            const pluginId = pluginOfSkill(capability.name) ?? installed?.id;
             if (pluginId) {
                 raise(chips, `plugins:${pluginId}`, highlight);
             }

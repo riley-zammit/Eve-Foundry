@@ -23,8 +23,9 @@ model Factory {
     channels      Channel[]
     schedules     Schedule[]
     toolGates     ToolGate[]
-    tools         Tool[]
-    pluginSecrets PluginSecret[]
+    tools            Tool[]
+    pluginSecrets    PluginSecret[]
+    installedPlugins InstalledPlugin[]
 }
 
 // A tool in the library: a catalog template (src/prebuilt-tools.ts) under its own name and
@@ -62,6 +63,30 @@ model PluginSecret {
     @@id([factoryId, pluginId, name])
 }
 
+// A plugin added from the plugin catalog (apps/web/app/factories/plugin-catalog): a copy of its
+// skills, taken when it was added, and the MCP servers they're written for. Agents list its id in
+// `plugins`, next to built-in plugin ids, so deleting it also takes it off them by hand.
+model InstalledPlugin {
+    id          String   @id @default(cuid())
+    factoryId   String
+    factory     Factory  @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+    // The catalog listing it came from, such as `claude-plugins-official/sentry`.
+    sourceId    String
+    title       String
+    description String   @default("")
+    author      String   @default("")
+    detailsUrl  String?
+    // PluginSkill[] (src/plugins.ts): each SKILL.md, never the files next to it.
+    skills      Json     @default("[]")
+    // PluginServer[] (src/index.ts). Adding one to the factory makes a connection.
+    servers     Json     @default("[]")
+    // What the plugin has that Foundry leaves out, in words, like "4 scripts".
+    leftOut     String[] @default([])
+    createdAt   DateTime @default(now())
+
+    @@unique([factoryId, sourceId])
+}
+
 // Approval for one tool in a factory. The key is a library tool's id, a plugin tool name
 // (`ffmpeg`), or a connection tool id (`connectionId:toolName`).
 model ToolGate {
@@ -87,7 +112,8 @@ model Agent {
     description  String            @default("")
     model        String
     instructions String            @default("")
-    // Plugin catalog ids. Each plugin brings its own tools and skills.
+    // Built-in plugin ids (src/plugins.ts) and InstalledPlugin ids. Each plugin brings its own
+    // tools and skills.
     plugins      String[]          @default([])
     y            Float             @default(0)
     skills       AgentSkill[]

@@ -4,7 +4,10 @@
 // The code itself is fixed.
 // eve's `web_search` is a provider tool that can only be static, so it can't be toggled per
 // factory. Ours runs the same AI Gateway search (Exa) inside a plain tool (agent/lib/web-search.ts).
-// There's no general shell: sandbox programs come from plugins, one scoped tool per CLI.
+// Sandbox programs come from plugins: one scoped tool per CLI, or the Files and shell plugin's bash.
+
+// Any AI Gateway language model id works; the builder lists them from the gateway.
+export const DEFAULT_MODEL = "openai/gpt-6-luna-fast";
 
 // eve's own web_fetch description. The reviewed version reuses it.
 const WEB_FETCH_DESCRIPTION = `Fetch a webpage and return its content in the requested format. Use this to retrieve and analyze content from URLs.
@@ -47,6 +50,15 @@ Usage notes:
 - To animate a still, pass its path in \`image\`. It becomes the first frame. Files people attach are under /workspace/.eve/attachments/
 - Models support only some lengths and aspect ratios; leave them out to use the model's defaults
 - You can't watch the clip. Tell the person its path and what you asked for`;
+
+const DELEGATE_DESCRIPTION = `Hand a focused task to a copy of yourself. The copy has your instructions, tools, skills, connections, and sandbox, but none of this conversation, so \`message\` must hold everything it needs: the goal, which files to read, which files to write, and what to reply with.
+
+Usage notes:
+- Each call starts a task and returns at once. The copy's reply arrives later in a <task_result> message
+- Start independent tasks together, then wait for them with eve__task_wait
+- Copies share your sandbox, so give each one its own files to write
+- Ask for a short reply, such as one line, and have copies write long results to files
+- Copies can't hand off tasks themselves`;
 
 type PrebuiltToolSpec = {
     // One line for the library and the picker.
@@ -99,6 +111,15 @@ export const PREBUILT_TOOLS = {
         model: {
             type: "video",
             default: "google/veo-3.1-fast-generate-001",
+        },
+    },
+    delegate: {
+        summary: "Hand tasks to copies of the orchestrator, several at once. Orchestrator only",
+        group: "Agents",
+        description: DELEGATE_DESCRIPTION,
+        model: {
+            type: "language",
+            default: DEFAULT_MODEL,
         },
     },
 } satisfies Record<string, PrebuiltToolSpec>;

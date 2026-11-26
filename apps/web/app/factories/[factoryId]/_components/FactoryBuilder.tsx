@@ -5,7 +5,9 @@ import {
     CHANNEL_KINDS,
     DEFAULT_MODEL,
     FACTORY_HEADER,
+    isPluginId,
     ORCHESTRATOR_SLOT,
+    PLUGINS,
     reservedToolNames,
     serviceToolNames,
     serviceTools,
@@ -15,6 +17,7 @@ import {
     type AgentData,
     type FactoryData,
     type LibraryFolder,
+    type PluginServer,
     type PrebuiltTool,
     type ScheduleData,
     type SignInMessage,
@@ -27,7 +30,9 @@ import { useEveAgent } from "eve/react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
+    addPlugin,
     deleteItem,
+    removePlugin,
     saveAgent,
     saveChannel,
     saveConnection,
@@ -41,6 +46,7 @@ import {
 import { listMcpTools, signOutOfConnection, type McpToolList } from "../../connect";
 import type { GatewayModel } from "../../models";
 import type { Catalog, CatalogConnector } from "../../connector-catalog";
+import type { CatalogPlugin, PluginCatalog as PluginCatalogData } from "../../plugin-catalog";
 import { agentTraces, canvasActivity } from "./activity";
 import { AgentCard, type AgentNode } from "./AgentCard";
 import { ConnectorCatalog } from "./ConnectorCatalog";
@@ -61,6 +67,7 @@ import { FactoryChat } from "./FactoryChat";
 import { FanoutCard, type FanoutNode } from "./FanoutCard";
 import { Inspector, type EditEntity } from "./Inspector";
 import { Library } from "./Library";
+import { PluginCatalog } from "./PluginCatalog";
 import { DEFAULT_TIME, describeCron, toCron } from "./schedule";
 import { ToolCatalog } from "./ToolCatalog";
 import { TriggerCard, type TriggerNode } from "./TriggerCard";
@@ -93,16 +100,19 @@ export function FactoryBuilder({
     initialFactory,
     models,
     catalog,
+    pluginCatalog,
 }: {
     initialFactory: FactoryData;
     models: GatewayModel[];
     catalog: Promise<Catalog>;
+    pluginCatalog: Promise<PluginCatalogData>;
 }) {
     const [factory, setFactory] = useState(initialFactory);
     const [selection, setSelection] = useState<Selection>(null);
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isCatalogOpen, setIsCatalogOpen] = useState(false);
     const [isToolCatalogOpen, setIsToolCatalogOpen] = useState(false);
+    const [isPluginCatalogOpen, setIsPluginCatalogOpen] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
     const [panelWidth, setPanelWidth] = useStoredState("foundry:panel-width", PANEL_DEFAULT_WIDTH);
     const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
@@ -277,6 +287,11 @@ export function FactoryBuilder({
         if (agent[field].includes(item.id)) {
             return;
         }
+        // A risky plugin, like the browser, says why before it's added.
+        const warning = item.collection === "plugins" && isPluginId(item.id) ? PLUGINS[item.id].warning : undefined;
+        if (warning && !window.confirm(`${warning}\n\nAdd it to ${agent.name}?`)) {
+            return;
+        }
         edit("agents", {
             ...agent,
             [field]: [...agent[field], item.id],
@@ -388,16 +403,27 @@ export function FactoryBuilder({
 
     // With no catalog entry, this adds a blank connection for a custom URL.
     function addConnection(fromCatalog?: CatalogConnector) {
+        const connection = createConnection(fromCatalog);
+        setIsCatalogOpen(false);
+        select({
+            collection: "connections",
+            id: connection.id,
+        });
+        // A catalog connector already has its URL. A custom one needs filling in.
+        setIsEditing(!fromCatalog);
+    }
+
+    // A catalog connector, or a server a plugin's skills are written for.
+    function createConnection(source?: Pick<CatalogConnector | PluginServer, "name" | "url" | "service">) {
         const takenNames = factory.connections.map((connection) => connection.name);
-        const baseName = fromCatalog ? toConnectionSlug(fromCatalog.name) || "connection" : "new-connection";
+        const baseName = source ? toConnectionSlug(source.name) || "connection" : "new-connection";
         const connection = {
             id: crypto.randomUUID(),
             name: uniqueName(baseName, takenNames, "-"),
-            url: fromCatalog?.url ?? "",
-            service: fromCatalog?.service ?? null,
+            url: source?.url ?? "",
+            service: source?.service ?? null,
             signIn: null,
         };
-        setIsCatalogOpen(false);
         edit("connections", connection, 0);
         // A service's tools that send, change, or delete things start out asking a person first.
         const writeTools = connection.service ? serviceTools(connection.service).filter((tool) => tool.writes) : [];
@@ -408,12 +434,49 @@ export function FactoryBuilder({
                 criterion: "",
             });
         }
-        select({
-            collection: "connections",
-            id: connection.id,
+        return connection;
+    }
+
+    // Reading the plugin takes a few seconds, so this waits for the server rather than queueing.
+    // Adding one that's already here replaces it with its latest skills.
+    async function addCatalogPlugin(listing: CatalogPlugin) {
+        let result;
+        try {
+            result = await addPlugin(factory.id, listing.id);
+        } catch {
+            return "Couldn't add this plugin. Try again.";
+        }
+        if ("error" in result) {
+            return result.error;
+        }
+        const { plugin } = result;
+        setFactory((current) => {
+            const others = current.installedPlugins.filter((item) => item.id !== plugin.id);
+            return {
+                ...current,
+                installedPlugins: [...others, plugin],
+            };
         });
-        // A catalog connector already has its URL. A custom one needs filling in.
-        setIsEditing(!fromCatalog);
+        setIsPluginCatalogOpen(false);
+        select({
+            collection: "plugins",
+            id: plugin.id,
+        });
+        return null;
+    }
+
+    // The database takes it off agents too; mirror that here. Its connections stay.
+    function removeCatalogPlugin(pluginId: string) {
+        setFactory((current) => ({
+            ...current,
+            installedPlugins: current.installedPlugins.filter((plugin) => plugin.id !== pluginId),
+            agents: current.agents.map((agent) => ({
+                ...agent,
+                plugins: agent.plugins.filter((id) => id !== pluginId),
+            })),
+        }));
+        setSelection(null);
+        queueSave(`plugin:${pluginId}`, () => removePlugin(factory.id, pluginId), 0);
     }
 
     // A second tool from the same template starts with the name field focused, so it gets told apart.
@@ -582,6 +645,7 @@ export function FactoryBuilder({
         connections: factory.connections,
         skills: factory.skills,
         tools: factory.tools,
+        installedPlugins: factory.installedPlugins,
         slots: SUBAGENT_SLOTS,
     });
 
@@ -775,6 +839,7 @@ export function FactoryBuilder({
                     selection={selection}
                     onSelect={select}
                     onAddSkill={addSkill}
+                    onAddPlugin={() => setIsPluginCatalogOpen(true)}
                     onAddTool={() => setIsToolCatalogOpen(true)}
                     onAddConnection={() => setIsCatalogOpen(true)}
                     onAddSubagent={addSubagent}
@@ -833,6 +898,8 @@ export function FactoryBuilder({
                             onEditGate={editGate}
                             onDuplicateTool={duplicateTool}
                             onEditPluginSecret={editPluginSecret}
+                            onRemovePlugin={removeCatalogPlugin}
+                            onAddPluginServer={(server) => void createConnection(server)}
                             onSignOut={signOut}
                             onRemove={remove}
                             onDetach={detach}
@@ -856,6 +923,14 @@ export function FactoryBuilder({
                     onAdd={addConnection}
                     onAddCustom={() => addConnection()}
                     onClose={() => setIsCatalogOpen(false)}
+                />
+            )}
+            {isPluginCatalogOpen && (
+                <PluginCatalog
+                    catalog={pluginCatalog}
+                    added={factory.installedPlugins.map((plugin) => plugin.sourceId)}
+                    onAdd={addCatalogPlugin}
+                    onClose={() => setIsPluginCatalogOpen(false)}
                 />
             )}
             {isToolCatalogOpen && (

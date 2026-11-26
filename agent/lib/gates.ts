@@ -52,43 +52,6 @@ export async function reviewedRunApproval(ctx: GateContext, toolKey: string): Pr
     }
 }
 
-export function connectionHasRunGate(gates: Record<string, ToolGate>, connectionId: string) {
-    const prefix = `${connectionId}:`;
-    return Object.entries(gates).some(([key, gate]) => key.startsWith(prefix) && gate.run !== "never");
-}
-
-const connectionPolicies = new Map<string, ApprovalPolicy>();
-
-// One policy per connection. Tools with no gate return not-applicable so the rest still run.
-export function connectionRunPolicy(connectionId: string, connectionName: string): ApprovalPolicy {
-    const cacheKey = `${connectionId}\0${connectionName}`;
-    const cached = connectionPolicies.get(cacheKey);
-    if (cached) {
-        return cached;
-    }
-    const prefix = `${connectionName}__`;
-    const policy: ApprovalPolicy = async (ctx) => {
-        if (!ctx.toolName.startsWith(prefix)) {
-            return "not-applicable";
-        }
-        const tool = ctx.toolName.slice(prefix.length);
-        if (!tool) {
-            return "not-applicable";
-        }
-        try {
-            const gate = await readGate(ctx, `${connectionId}:${tool}`);
-            if (gate.run === "never") {
-                return "not-applicable";
-            }
-            return runPolicy(gate, ctx.toolName)(ctx);
-        } catch {
-            return "user-approval";
-        }
-    };
-    connectionPolicies.set(cacheKey, policy);
-    return policy;
-}
-
 async function readGate(ctx: GateContext, toolKey: string): Promise<ToolGate> {
     const factoryId = ctx.session.auth.initiator?.attributes.factoryId;
     if (typeof factoryId !== "string") {

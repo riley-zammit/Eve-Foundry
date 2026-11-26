@@ -27,6 +27,7 @@ export function Library({
     selection,
     onSelect,
     onAddSkill,
+    onAddPlugin,
     onAddTool,
     onAddConnection,
     onAddSubagent,
@@ -40,6 +41,7 @@ export function Library({
     selection: Selection;
     onSelect: (selection: Selection) => void;
     onAddSkill: () => void;
+    onAddPlugin: () => void;
     onAddTool: () => void;
     onAddConnection: () => void;
     onAddSubagent: () => void;
@@ -180,7 +182,7 @@ export function Library({
             />
         ),
     }));
-    const pluginRows = Object.entries(PLUGINS).map(([pluginId, plugin]) => ({
+    const builtInRows = Object.entries(PLUGINS).map(([pluginId, plugin]) => ({
         id: pluginId,
         node: (
             <PluginRow
@@ -192,6 +194,24 @@ export function Library({
             />
         ),
     }));
+    // Catalog plugins bring skills only.
+    const installedRows = factory.installedPlugins.map((plugin) => ({
+        id: plugin.id,
+        node: (
+            <PluginRow
+                pluginId={plugin.id}
+                plugin={{
+                    ...plugin,
+                    clis: [],
+                    tools: [],
+                }}
+                factory={factory}
+                selection={selection}
+                onSelect={onSelect}
+            />
+        ),
+    }));
+    const pluginRows = [...builtInRows, ...installedRows];
     // A changed model shows next to the summary, so two tools from one template can be told apart.
     const toolRows = factory.tools.map((tool) => {
         const { summary } = PREBUILT_TOOLS[tool.template];
@@ -281,6 +301,10 @@ export function Library({
                 count={pluginRows.length}
                 isOpen={isOpen("plugins")}
                 onToggle={() => setOpen("plugins", !isOpen("plugins"))}
+                onAdd={() => {
+                    setOpen("plugins", true);
+                    onAddPlugin();
+                }}
                 onAddFolder={() => addFolder("plugins")}
             >
                 {foldered("plugins", pluginRows)}
@@ -612,7 +636,7 @@ function PluginRow({
     onSelect,
 }: {
     pluginId: string;
-    plugin: Plugin;
+    plugin: Pick<Plugin, "title" | "description" | "clis" | "tools" | "skills">;
     factory: FactoryData;
     selection: Selection;
     onSelect: (selection: Selection) => void;

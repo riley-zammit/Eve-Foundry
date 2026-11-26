@@ -1,18 +1,17 @@
 // Shapes and rules shared by the builder (apps/web) and the runtime (agent/).
 
-import { PLUGINS, pluginToolNames, type PluginId } from "./plugins";
+import { RUN_CODE_TOOL } from "./code";
+import { PLUGINS, pluginToolNames, type PluginId, type PluginSkill } from "./plugins";
 import { PREBUILT_TOOLS, type PrebuiltTool } from "./prebuilt-tools";
 import type { ServiceId } from "./services";
 
+export * from "./code";
 export * from "./plugins";
 export * from "./prebuilt-tools";
 export * from "./services";
 
 // Header the web chat sends to tell the shared eve agent which factory to run.
 export const FACTORY_HEADER = "x-foundry-factory";
-
-// Any AI Gateway language model id works; the builder lists them from the gateway.
-export const DEFAULT_MODEL = "openai/gpt-6-luna-fast";
 
 // Slot 0 is the orchestrator. The runtime declares agent/subagents/subagent_1..3.
 export const ORCHESTRATOR_SLOT = 0;
@@ -22,7 +21,7 @@ export const SUBAGENT_SLOTS = [1, 2, 3];
 export function reservedToolNames() {
     const pluginNames = Object.values(PLUGINS).flatMap(pluginToolNames);
     const subagentNames = SUBAGENT_SLOTS.map((slot) => `subagent_${slot}`);
-    return [...pluginNames, ...subagentNames];
+    return [RUN_CODE_TOOL, ...pluginNames, ...subagentNames];
 }
 
 // How a tool asks a person. `run` is before the call. `result` is after it returns.
@@ -188,6 +187,35 @@ export function parseFolders(value: unknown): LibraryFolder[] {
     });
 }
 
+// An MCP server a catalog plugin's skills are written for. Adding it to the factory makes a
+// connection: to its URL, or to one of Foundry's services when the plugin names one without a
+// URL, like Gmail.
+export type PluginServer = {
+    name: string;
+    url: string;
+    service: ServiceId | null;
+    // It reads a token from a header, which Foundry can't send yet.
+    needsApiKey: boolean;
+};
+
+// A plugin added from the plugin catalog. Its skills are a copy taken when it was added: each
+// SKILL.md only, never the scripts or references next to it. Agents list its id in `plugins`,
+// next to built-in plugin ids.
+export type InstalledPluginData = {
+    id: string;
+    // The catalog listing it came from, so the catalog can show it as added.
+    sourceId: string;
+    title: string;
+    description: string;
+    author: string;
+    // An https page about the plugin. Null when the listing has none.
+    detailsUrl: string | null;
+    skills: PluginSkill[];
+    servers: PluginServer[];
+    // What the plugin has that Foundry leaves out, in words, like "4 scripts".
+    leftOut: string[];
+};
+
 export type FactoryData = {
     id: string;
     name: string;
@@ -201,6 +229,7 @@ export type FactoryData = {
     toolGates: Record<string, ToolGate>;
     // Per plugin id, the env var names that have a value. Values never leave the server.
     pluginSecrets: Record<string, string[]>;
+    installedPlugins: InstalledPluginData[];
     folders: LibraryFolder[];
 };
 

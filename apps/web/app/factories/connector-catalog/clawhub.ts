@@ -6,7 +6,7 @@ import type { CatalogConnector } from ".";
 // publishes as bundle plugins. ClawHub allows third-party catalogs on its public read API, as long
 // as we cache the results, link back to each listing, and don't imply ClawHub endorses Foundry.
 
-const CLAWHUB = "https://clawhub.ai";
+export const CLAWHUB = "https://clawhub.ai";
 
 // ClawHub's categories, mapped onto the catalog's (Vercel Connect's).
 const CATEGORY_LABELS: Record<string, string> = {
@@ -33,6 +33,8 @@ type CatalogPackage = {
     summary: string;
     categories: string[];
     icon: string | null;
+    latestVersion: string;
+    ownerHandle: string | null;
 };
 
 type ManifestServer = {
@@ -51,7 +53,8 @@ export async function loadClawHubConnectors() {
     return perPackage.flat();
 }
 
-async function officialPackages() {
+// The plugin catalog lists the ones with skills (../plugin-catalog/clawhub.ts).
+export async function officialPackages() {
     const packages: CatalogPackage[] = [];
     let cursor: string | null = null;
     do {
@@ -103,12 +106,17 @@ async function packageConnectors(pkg: CatalogPackage): Promise<CatalogConnector[
     return connectors;
 }
 
-async function clawhubJson(url: URL): Promise<unknown> {
+export async function clawhubJson(url: URL): Promise<unknown> {
+    const response = await clawhubFetch(url);
+    return response.json();
+}
+
+export async function clawhubFetch(url: URL) {
     const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     if (!response.ok) {
         throw new Error(`ClawHub returned ${response.status}.`);
     }
-    return response.json();
+    return response;
 }
 
 // ClawHub icons are `/api/v1/skill-icons/<sha256>`, served through /connector-icons.

@@ -1,6 +1,5 @@
-import { DEFAULT_MODEL, ORCHESTRATOR_SLOT, PLUGINS, type AgentConfig, type PrebuiltTool, type ServiceId, type ToolGate } from "@foundry/factory";
+import { DEFAULT_MODEL, ORCHESTRATOR_SLOT, PLUGINS, RUN_CODE_SKILL, RUN_CODE_TOOL, type AgentConfig, type PrebuiltTool, type ServiceId, type ToolGate } from "@foundry/factory";
 import { defineAgent, defineDynamic, type DynamicModelContext } from "eve";
-import { ConnectionAuthorizationFailedError, defineMcpClientConnection, defineDynamic as defineDynamicConnections } from "eve/connections";
 import { defineInstructions, defineDynamic as defineDynamicInstructions } from "eve/instructions";
 import { defineSkill, defineDynamic as defineDynamicSkills } from "eve/skills";
 import { defineDynamic as defineDynamicTools, defineTool, type ToolDefinition } from "eve/tools";
@@ -8,19 +7,24 @@ import type { ApprovalPolicy } from "eve/tools/approval";
 import webFetch from "eve/tools/web_fetch";
 import { browserToolEntries } from "./browser-tools";
 import { decideTool } from "./decide";
-import { connectionHasRunGate, connectionRunPolicy, reviewedRunApproval, runPolicy } from "./gates";
+import { delegateTool } from "./delegate";
+import { reviewedRunApproval, runPolicy } from "./gates";
 import { gmailTools } from "./gmail";
 import { googleApi } from "./google-api";
 import { calendarTools } from "./google-calendar";
 import { sheetsTools } from "./google-sheets";
+import { withLongResults } from "./long-results";
+import { isVisibleMcp, mcpToolEntries } from "./mcp-tools";
 import { generateImageTool, generateVideoTool } from "./media";
 import { cliTool } from "./plugin-tools";
 import { reviewedDecide, reviewedGenerateImage, reviewedGenerateVideo, reviewedWebFetch, reviewedWebSearch } from "./reviewed-tools";
+import { runCodeTool } from "./run-code";
 import { webSearchTool } from "./web-search";
 
 // Every catalog template needs an entry here, or typecheck fails. `tool` takes the library tool's
 // model for templates that call one. `reviewed` is the workflow version used when a person accepts the
-// result after it runs; its step reads the model itself.
+// result after it runs; its step reads the model itself. A template that is only a workflow
+// (`workflow`) reads its model and result review itself.
 const PREBUILT_TOOL_DEFS = {
     web_fetch: {
         tool: () => webFetch,
@@ -41,6 +45,9 @@ const PREBUILT_TOOL_DEFS = {
     generate_video: {
         tool: (model: string | null) => generateVideoTool(model),
         reviewed: reviewedGenerateVideo,
+    },
+    delegate: {
+        workflow: delegateTool,
     },
 } satisfies Record<PrebuiltTool, unknown>;
 
@@ -127,14 +134,30 @@ export function factorySubagent(slot: number) {
 export function factoryInstructions(slot: number) {
     return defineDynamicInstructions(async (ctx) => {
         const agent = await loadAgentConfig(ctx, slot);
-        if (!agent?.instructions) {
+        if (!agent) {
             return null;
         }
-        return defineInstructions({ content: agent.instructions });
+        const sections = [agent.instructions, connectionsNote(agent)];
+        const content = sections.filter(Boolean).join("\n\n");
+        if (!content) {
+            return null;
+        }
+        return defineInstructions({ content });
     });
 }
 
-// A plugin skill comes after the factory's own skills, so it wins a name clash.
+// MCP tools are deferred, so the model learns which connections it has from here.
+function connectionsNote(agent: AgentConfig) {
+    const visible = agent.mcps.filter(isVisibleMcp);
+    if (visible.length === 0) {
+        return "";
+    }
+    const names = visible.map((mcp) => mcp.name);
+    return `## Connections\nYou're connected to ${names.join(", ")}. Their tools aren't in your tool list: find them with eve__search, then call them with eve__tool.`;
+}
+
+// A plugin skill comes after the factory's own skills, so it wins a name clash. Every agent can
+// run code, so every agent gets its skill.
 export function factorySkills(slot: number) {
     return defineDynamicSkills(async (ctx) => {
         const agent = await loadAgentConfig(ctx, slot);
@@ -142,10 +165,7 @@ export function factorySkills(slot: number) {
             return null;
         }
         const pluginSkills = agent.plugins.flatMap((pluginId) => PLUGINS[pluginId].skills);
-        const skills = [...agent.skills, ...pluginSkills];
-        if (skills.length === 0) {
-            return null;
-        }
+        const skills = [...agent.skills, ...pluginSkills, RUN_CODE_SKILL];
         const skillEntries = skills.map((skill) => [
             skill.name,
             defineSkill({
@@ -167,7 +187,17 @@ export function factoryTools(slot: number) {
         // A library tool runs its template's code under its own name, description, model, and gate.
         const libraryEntries = agent.tools.map(({ id, name, template, description, model }) => {
             const gate = gateFor(agent.toolGates, id);
-            const { tool, reviewed } = PREBUILT_TOOL_DEFS[template];
+            const defs = PREBUILT_TOOL_DEFS[template];
+            if ("workflow" in defs) {
+                const approval: ApprovalPolicy = (ctx) => reviewedRunApproval(ctx, id);
+                const configured = {
+                    ...defs.workflow,
+                    description,
+                    approval,
+                };
+                return [name, configured] as const;
+            }
+            const { tool, reviewed } = defs;
             if (gate.result === "always") {
                 // The spread keeps eve's workflow brand and entry point, so every tool made from a
                 // template runs its one compiled workflow. The gate is read when the call starts,
@@ -185,28 +215,36 @@ export function factoryTools(slot: number) {
         });
         // Plugin tools only pause before they run; there's no reviewed version yet. Typed plugin
         // tools all come from eve's agent-browser for now.
-        const pluginToolLists = await Promise.all(agent.plugins.map(async (pluginId) => {
-            const { clis, tools } = PLUGINS[pluginId];
-            const cliEntries = clis.map((cli) => [cli.name, cliTool(cli, pluginId, factoryId)] as const);
-            const typedEntries = await browserToolEntries(tools);
-            return [...cliEntries, ...typedEntries];
-        }));
-        const pluginTools = pluginToolLists.flat();
+        const cliTools = agent.plugins.flatMap((pluginId) => {
+            const { clis } = PLUGINS[pluginId];
+            return clis.map((cli) => [cli.name, cliTool(cli, pluginId, factoryId)] as const);
+        });
+        const typedTools = agent.plugins.flatMap((pluginId) => PLUGINS[pluginId].tools);
+        const browserTools = await browserToolEntries(typedTools);
+        const pluginTools = [...cliTools, ...browserTools];
         const pluginEntries = pluginTools.map(([name, tool]) => {
             const gate = gateFor(agent.toolGates, name);
             return [name, withRunApproval(tool, gate, name)] as const;
         });
+        // Offline and working only on sandbox files, so it never asks.
+        const codeEntry = [RUN_CODE_TOOL, runCodeTool] as const;
         const serviceEntries = agent.services.flatMap((connection) => serviceToolEntries(factoryId, connection, agent.toolGates));
-        const toolEntries = [...libraryEntries, ...pluginEntries, ...serviceEntries];
-        if (toolEntries.length === 0) {
-            return null;
-        }
+        const visibleMcps = agent.mcps.filter(isVisibleMcp);
+        const mcpLists = await Promise.all(visibleMcps.map((mcp) => mcpToolEntries(ctx, factoryId, mcp)));
+        const mcpEntries = mcpLists.flat().map(({ name, tool, gateKey }) => {
+            if (!gateKey) {
+                return [name, tool] as const;
+            }
+            const gate = gateFor(agent.toolGates, gateKey);
+            return [name, withRunApproval(tool, gate, name)] as const;
+        });
+        const toolEntries = [codeEntry, ...libraryEntries, ...pluginEntries, ...serviceEntries, ...mcpEntries];
         return Object.fromEntries(toolEntries);
     });
 }
 
 // A service connection's tools, named and gated like an MCP server's: `<connection>__<tool>`, with
-// the gate keyed `connectionId:tool`. They run here, so unlike MCP tools they're always listed.
+// the gate keyed `connectionId:tool`. Unlike MCP tools, they're always listed.
 function serviceToolEntries(factoryId: string, connection: AgentConfig["services"][number], gates: Record<string, ToolGate>) {
     const google = googleApi(factoryId, connection);
     const tools = SERVICE_TOOL_DEFS[connection.service](google);
@@ -214,7 +252,8 @@ function serviceToolEntries(factoryId: string, connection: AgentConfig["services
     return allowed.map(([tool, definition]) => {
         const name = `${connection.name}__${tool}`;
         const gate = gateFor(gates, `${connection.id}:${tool}`);
-        return [name, withRunApproval(definition, gate, name)] as const;
+        const fitted = withLongResults(definition);
+        return [name, withRunApproval(fitted, gate, name)] as const;
     });
 }
 
@@ -223,68 +262,5 @@ function gateFor(gates: Record<string, ToolGate>, toolKey: string): ToolGate {
         run: "never",
         result: "never",
         criterion: "",
-    };
-}
-
-export function factoryConnections(slot: number) {
-    return defineDynamicConnections(async (ctx) => {
-        const factoryId = factoryIdOf(ctx);
-        const agent = await loadAgentConfig(ctx, slot);
-        if (!factoryId || !agent || agent.mcps.length === 0) {
-            return null;
-        }
-        // An empty allow list exposes nothing, so the connection stays off until a tool is added back.
-        const visible = agent.mcps.filter((mcp) => mcp.allowedTools === null || mcp.allowedTools.length > 0);
-        if (visible.length === 0) {
-            return null;
-        }
-        const connectionEntries = visible.map((mcp) => [
-            mcp.name,
-            defineMcpClientConnection({
-                url: mcp.url,
-                description: `MCP server ${mcp.name}`,
-                // A new sign-in may be another account, so it gets its own client and token cache.
-                instanceKey: `${factoryId}:${slot}:${mcp.name}:${mcp.signedInAt ?? "public"}`,
-                ...(mcp.signedInAt ? { auth: connectionAuth(factoryId, mcp) } : {}),
-                ...(mcp.allowedTools ? { tools: { allow: [...mcp.allowedTools] } } : {}),
-                // The server runs the call itself, so this can only pause before it starts.
-                ...(connectionHasRunGate(agent.toolGates, mcp.id) ? { approval: connectionRunPolicy(mcp.id, mcp.name) } : {}),
-            }),
-        ]);
-        return Object.fromEntries(connectionEntries);
-    });
-}
-
-// Tokens come from the builder's sign-in (@foundry/factory/auth), read for each call and only
-// for the URL they were issued for. They're the factory's, not the person chatting's, so
-// scheduled turns can use them too. Nobody can sign in from a chat, so a lost sign-in fails the
-// call and the model says so.
-function connectionAuth(factoryId: string, mcp: { id: string; name: string; url: string }) {
-    return {
-        principalType: "app" as const,
-        async getToken() {
-            const { connectionToken, isNotSignedIn } = await import("@foundry/factory/auth");
-            try {
-                return await connectionToken({
-                    factoryId,
-                    connectionId: mcp.id,
-                    url: mcp.url,
-                });
-            } catch (error) {
-                if (!isNotSignedIn(error)) {
-                    throw error;
-                }
-                throw new ConnectionAuthorizationFailedError(mcp.name, {
-                    reason: "signed_out",
-                    retryable: false,
-                    message: `${mcp.name} is signed out. Someone needs to sign in to it again from the connection in the Foundry builder.`,
-                });
-            }
-        },
-        // The server rejected the token, so the next getToken refreshes it.
-        async evict() {
-            const { forgetConnectionToken } = await import("@foundry/factory/auth");
-            await forgetConnectionToken(factoryId, mcp.id).catch(() => undefined);
-        },
     };
 }

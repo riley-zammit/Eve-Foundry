@@ -19,7 +19,10 @@ import {
     type ChannelData,
     type ConnectionData,
     type FactoryData,
+    type InstalledPluginData,
     type PluginEnvVar,
+    type PluginServer,
+    type PluginSkill,
     type ResultApproval,
     type RunApproval,
     type ScheduleData,
@@ -49,6 +52,8 @@ type InspectorProps = {
     onEditGate: (toolKey: string, gate: ToolGate) => void;
     onDuplicateTool: (toolId: string) => void;
     onEditPluginSecret: (pluginId: string, name: string, value: string | null) => void;
+    onRemovePlugin: (pluginId: string) => void;
+    onAddPluginServer: (server: PluginServer) => void;
     onSignOut: (connectionId: string) => void;
     onRemove: (collection: Collection, id: string) => void;
     onDetach: (agent: AgentData, item: LibraryItem) => void;
@@ -459,9 +464,13 @@ function toolHeading(factory: FactoryData, toolKey: string, kind: "tools" | "con
 
 // Plugins are read-only bundles. Approvals are set per tool; the skills ship as written.
 // Each tool opens to show exactly what the model sees and what it can run in the sandbox.
-function PluginForm({ pluginId, factory, onSelect, onEditPluginSecret }: InspectorProps & { pluginId: string }) {
+function PluginForm({ pluginId, factory, onSelect, onEditPluginSecret, ...props }: InspectorProps & { pluginId: string }) {
     if (!isPluginId(pluginId)) {
-        return <p className="text-sm text-zinc-400">This plugin no longer exists.</p>;
+        const installed = factory.installedPlugins.find((plugin) => plugin.id === pluginId);
+        if (!installed) {
+            return <p className="text-sm text-zinc-400">This plugin no longer exists.</p>;
+        }
+        return <InstalledPluginForm plugin={installed} factory={factory} onSelect={onSelect} {...props} />;
     }
     const plugin = PLUGINS[pluginId];
     const setNames = factory.pluginSecrets[pluginId] ?? [];
@@ -469,6 +478,9 @@ function PluginForm({ pluginId, factory, onSelect, onEditPluginSecret }: Inspect
     return (
         <>
             <Heading title={plugin.title} detail={`${plugin.description}. Drag it onto an agent to add everything below.`} />
+            {plugin.warning && (
+                <p className="rounded-md border border-amber-900 bg-amber-950/40 px-2 py-1.5 text-xs leading-relaxed text-amber-300">{plugin.warning}</p>
+            )}
             {plugin.env.length > 0 && (
                 <div className="flex flex-col gap-1">
                     <span className="text-xs font-medium text-zinc-400">Environment</span>
@@ -549,19 +561,92 @@ function PluginForm({ pluginId, factory, onSelect, onEditPluginSecret }: Inspect
                     ))}
                 </div>
             </div>
-            <Field label="Skills">
-                <div className="flex flex-col gap-1">
-                    {plugin.skills.map((skill) => (
-                        <details key={skill.name} className="rounded-md border border-zinc-800 px-2 py-1.5">
-                            <summary className="cursor-pointer text-sm text-zinc-100">{skill.name}</summary>
-                            <p className="mt-1 text-xs text-zinc-500">{skill.description}</p>
-                            <pre className="mt-2 max-h-96 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-400">{skill.content}</pre>
-                        </details>
-                    ))}
-                </div>
-            </Field>
+            <PluginSkills skills={plugin.skills} />
             <UsedBy factory={factory} itemId={pluginId} onSelect={onSelect} />
         </>
+    );
+}
+
+// A plugin from the plugin catalog: a copy of its skills, and the MCP servers they're written
+// for. Its skills can call those servers' tools, so each one can be added as a connection here.
+function InstalledPluginForm({
+    plugin,
+    factory,
+    onSelect,
+    onRemovePlugin,
+    onAddPluginServer,
+}: Pick<InspectorProps, "factory" | "onSelect" | "onRemovePlugin" | "onAddPluginServer"> & { plugin: InstalledPluginData }) {
+    const byline = plugin.author ? `By ${plugin.author}. ` : "";
+
+    return (
+        <>
+            <Heading
+                title={plugin.title}
+                detail={`${byline}${plugin.description} Drag it onto an agent to add its skills.`}
+                action={plugin.detailsUrl && (
+                    <a href={plugin.detailsUrl} target="_blank" rel="noreferrer" className="text-xs text-zinc-500 underline hover:text-zinc-300">
+                        Details
+                    </a>
+                )}
+            />
+            {/* Not a Field: a <label> would forward clicks on a row to the first Add button. */}
+            {plugin.servers.length > 0 && (
+                <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-zinc-400">Connections it&apos;s written for</span>
+                    <div className="flex flex-col gap-1">
+                        <span className="text-xs text-zinc-500">Its skills call these servers&apos; tools. Add the ones you use, then attach them to the same agents.</span>
+                        {plugin.servers.map((server) => {
+                            const isAdded = factory.connections.some((connection) => (server.service ? connection.service === server.service : connection.url === server.url));
+                            const where = server.service ? SERVICES[server.service].title : server.url;
+                            return (
+                                <div key={server.name} className="flex items-center gap-2 rounded-md border border-zinc-800 px-2 py-1.5">
+                                    <div className="flex min-w-0 flex-1 flex-col">
+                                        <span className="truncate text-sm text-zinc-100">{server.name}</span>
+                                        <span className="truncate text-xs text-zinc-500">{server.needsApiKey ? "Needs an API key, which Foundry can't send yet." : where}</span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={isAdded || server.needsApiKey}
+                                        onClick={() => onAddPluginServer(server)}
+                                        className="shrink-0 rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-200 hover:border-zinc-500 disabled:border-zinc-800 disabled:text-zinc-600"
+                                    >
+                                        {isAdded ? "Added" : "Add"}
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+            <PluginSkills skills={plugin.skills} />
+            {plugin.leftOut.length > 0 && (
+                <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-zinc-400">Left out</span>
+                    <span className="text-xs text-zinc-500">Foundry only copies skills, so skills that point at these won&apos;t find them: {plugin.leftOut.join(", ")}.</span>
+                </div>
+            )}
+            <UsedBy factory={factory} itemId={plugin.id} onSelect={onSelect} />
+            <DeleteButton label="Remove plugin" onClick={() => onRemovePlugin(plugin.id)} />
+        </>
+    );
+}
+
+function PluginSkills({ skills }: { skills: PluginSkill[] }) {
+    if (skills.length === 0) {
+        return null;
+    }
+    return (
+        <Field label="Skills">
+            <div className="flex flex-col gap-1">
+                {skills.map((skill) => (
+                    <details key={skill.name} className="rounded-md border border-zinc-800 px-2 py-1.5">
+                        <summary className="cursor-pointer text-sm text-zinc-100">{skill.name}</summary>
+                        <p className="mt-1 text-xs text-zinc-500">{skill.description}</p>
+                        <pre className="mt-2 max-h-96 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-400">{skill.content}</pre>
+                    </details>
+                ))}
+            </div>
+        </Field>
     );
 }
 
