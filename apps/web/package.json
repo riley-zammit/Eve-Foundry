@@ -12,6 +12,7 @@
   "dependencies": {
     "@foundry/factory": "*",
     "@xyflow/react": "^12.12.1",
+    "better-auth": "1.7.28",
     "eve": "^1.0.0-rc.18",
     "next": "16.4.6",
     "react": "19.3.0",

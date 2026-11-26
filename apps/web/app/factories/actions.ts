@@ -30,10 +30,14 @@ import { signOut } from "@foundry/factory/auth";
 import { attachablePluginIds, getDb, installPlugin, uninstallPlugin } from "@foundry/factory/db";
 import { deletePluginSecret, storePluginSecret } from "@foundry/factory/secrets";
 import { redirect } from "next/navigation";
+import { requireFactoryOwner, requireUser } from "../account";
 import { listCatalogPlugins, loadPluginContents } from "./plugin-catalog";
+
+// Every action checks the signed-in person owns the factory before touching it.
 
 // A factory starts as its orchestrator with the starter tools, plus the web chat channel.
 export async function createFactory(formData: FormData) {
+    const user = await requireUser();
     const rawName = String(formData.get("name") ?? "").trim();
     const name = rawName || "Untitled factory";
     const starterTools = STARTER_TOOLS.map((template) => ({
@@ -44,6 +48,7 @@ export async function createFactory(formData: FormData) {
         const created = await db.factory.create({
             data: {
                 name,
+                ownerId: user.id,
                 tools: { create: starterTools },
                 channels: {
                     create: { kind: "web" },
@@ -70,6 +75,7 @@ export async function createFactory(formData: FormData) {
 // its own ids; scoping each `where` to the factory keeps an id from crossing factories.
 
 export async function saveAgent(factoryId: string, agent: AgentData) {
+    await requireFactoryOwner(factoryId);
     const db = getDb();
     // Only this factory's library items can be attached.
     const skills = await db.skill.findMany({
@@ -151,6 +157,7 @@ export async function saveAgent(factoryId: string, agent: AgentData) {
 }
 
 export async function saveSkill(factoryId: string, skill: SkillData) {
+    await requireFactoryOwner(factoryId);
     const fields = {
         name: toSlug(skill.name) || "skill",
         description: skill.description,
@@ -174,6 +181,7 @@ export async function saveSkill(factoryId: string, skill: SkillData) {
 // out, so its tokens can't reach another server. A connection keeps the service it was created
 // with, and a service has no URL.
 export async function saveConnection(factoryId: string, connection: ConnectionData) {
+    await requireFactoryOwner(factoryId);
     const saved = await getDb().connection.findFirst({
         where: {
             id: connection.id,
@@ -215,6 +223,7 @@ const MAX_TOOL_DESCRIPTION_LENGTH = 10_000;
 // A tool keeps the template it was made from. Empty settings use the template's, and a template
 // without a model never stores one.
 export async function saveTool(factoryId: string, tool: ToolData) {
+    await requireFactoryOwner(factoryId);
     const saved = await getDb().tool.findFirst({
         where: {
             id: tool.id,
@@ -251,6 +260,7 @@ export async function saveTool(factoryId: string, tool: ToolData) {
 }
 
 export async function saveChannel(factoryId: string, channel: ChannelData) {
+    await requireFactoryOwner(factoryId);
     if (!CHANNEL_KINDS.includes(channel.kind)) {
         throw new Error(`Unknown channel: ${channel.kind}`);
     }
@@ -274,6 +284,7 @@ export async function saveChannel(factoryId: string, channel: ChannelData) {
 }
 
 export async function saveSchedule(factoryId: string, schedule: ScheduleData) {
+    await requireFactoryOwner(factoryId);
     const fields = {
         name: schedule.name,
         cron: schedule.cron,
@@ -297,6 +308,7 @@ export async function saveSchedule(factoryId: string, schedule: ScheduleData) {
 
 // Folders are saved as one list, so the latest save always wins.
 export async function saveFolders(factoryId: string, folders: LibraryFolder[]) {
+    await requireFactoryOwner(factoryId);
     await getDb().factory.update({
         where: { id: factoryId },
         data: { folders: parseFolders(folders) },
@@ -305,6 +317,7 @@ export async function saveFolders(factoryId: string, folders: LibraryFolder[]) {
 
 // Deleting a library item cascades to its attachments. The orchestrator can't be deleted.
 export async function deleteItem(factoryId: string, collection: "agents" | "skills" | "connections" | "tools" | "channels" | "schedules", id: string) {
+    await requireFactoryOwner(factoryId);
     const db = getDb();
     const where = {
         id,
@@ -358,6 +371,7 @@ export type AddPluginResult = { plugin: InstalledPluginData } | { error: string 
 // Copies a catalog plugin's skills into the factory. The listing is looked up here, so only the
 // catalog's plugins can be added. Adding one again picks up its latest skills.
 export async function addPlugin(factoryId: string, catalogId: string): Promise<AddPluginResult> {
+    await requireFactoryOwner(factoryId);
     const catalog = await listCatalogPlugins();
     const listing = catalog.items.find((item) => item.id === catalogId);
     if (!listing) {
@@ -386,6 +400,7 @@ export async function addPlugin(factoryId: string, catalogId: string): Promise<A
 
 // Agents that list the plugin lose it. Connections made for its servers stay in the library.
 export async function removePlugin(factoryId: string, pluginId: string) {
+    await requireFactoryOwner(factoryId);
     await uninstallPlugin(factoryId, pluginId);
 }
 
@@ -394,6 +409,7 @@ const MAX_SECRET_LENGTH = 16_384;
 // Sets one env var a plugin declares, or clears it with null. The value is encrypted before
 // it's stored, and nothing sends it back to the builder.
 export async function savePluginSecret(factoryId: string, pluginId: string, name: string, value: string | null) {
+    await requireFactoryOwner(factoryId);
     if (!isPluginId(pluginId)) {
         throw new Error(`Unknown plugin: ${pluginId}`);
     }
@@ -417,6 +433,7 @@ export async function savePluginSecret(factoryId: string, pluginId: string, name
 // Only library tools have a reviewed version. Connection and plugin tools can only pause before
 // the call.
 export async function saveToolGate(factoryId: string, toolKey: string, gate: ToolGate) {
+    await requireFactoryOwner(factoryId);
     const db = getDb();
     const run = isRunApproval(gate.run) ? gate.run : "never";
     const libraryTool = await db.tool.findFirst({

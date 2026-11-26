@@ -1,6 +1,7 @@
 "use server";
 
 import { isAllowedMcpUrl } from "@foundry/factory";
+import { requireFactoryOwner } from "../account";
 
 export type McpToolList = {
     tools: string[];
@@ -10,6 +11,7 @@ export type McpToolList = {
 // Asks an MCP server for its tool names. A signed-in connection sends its token, but only to the
 // URL it signed in to, so an unsaved URL edit lists anonymously.
 export async function listMcpTools(input: { factoryId: string; connectionId: string; url: string }): Promise<McpToolList> {
+    await requireFactoryOwner(input.factoryId);
     if (!isAllowedMcpUrl(input.url)) {
         return { tools: [], error: "Needs a public https URL." };
     }
@@ -43,6 +45,7 @@ async function signedInToken(input: { factoryId: string; connectionId: string; u
 
 // Deletes the connection's sign-in. Signing in happens in a popup through /oauth/start.
 export async function signOutOfConnection(factoryId: string, connectionId: string) {
+    await requireFactoryOwner(factoryId);
     const { signOut } = await import("@foundry/factory/auth");
     await signOut(factoryId, connectionId);
 }

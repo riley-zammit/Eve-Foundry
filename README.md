@@ -12,6 +12,7 @@ A visual builder for teams of AI agents, built on [eve](https://eve.dev). No cod
 - **Give agents abilities.** They can search the web, read pages, run Python and JavaScript to analyze data, create images and short videos, and edit images and video. Code runs in a sandbox with no internet access. The opt-in Browser plugin drives a real browser in a separate sandbox that does have internet access.
 - **Connect your apps.** Sign in to Gmail, Google Calendar, Google Sheets, and hundreds of other services so agents can send emails, book meetings, and update spreadsheets.
 - **Chat and tweak as you go.** Talk to your team from the builder. Changes save automatically and apply from the next message.
+- **Keep your factories private.** Sign up with an email and password; only you can open, edit, or chat with your factories.
 - **Keep sign-ins safe.** Passwords and sign-ins are encrypted, and agents never see them.
 - **Export** a team's setup as a file.
 - **Coming soon:** reach your agents from Slack, Discord, Teams, and Telegram, and run tasks on a schedule.
@@ -22,7 +23,7 @@ POC factory runs on one shared eve deployment. Recommend forking repo for produc
 
 - `agent/`: the shared eve agent that runs every factory
 - `apps/web`: the Next.js builder
-- `packages/factory`: Prisma schema, database reads, secrets, and connection sign-in
+- `packages/factory`: Prisma schema, database reads, secrets, accounts, and connection sign-in
 
 ## Getting started
 
@@ -36,6 +37,10 @@ FOUNDRY_SECRETS_KEY=...
 On Neon, `DATABASE_URL` is the pooled connection the app uses, and `DATABASE_URL_UNPOOLED` is the direct one that migrations and tests use.
 
 `FOUNDRY_SECRETS_KEY` encrypts secrets stored in the database (plugin env values and OAuth tokens). Generate it once with `openssl rand -base64 32` and never change it, or stored secrets become unreadable.
+
+`BETTER_AUTH_SECRET` signs account session cookies. It's optional locally, but production refuses to start without it. Generate it the same way; changing it signs everyone out.
+
+The first person to sign up gets every factory made before accounts existed.
 
 Models run through [Vercel AI Gateway](https://vercel.com/docs/ai-gateway). Either link a Vercel project (below) or add `AI_GATEWAY_API_KEY` to `.env.local`. Every chat also gets its own [Vercel Sandbox](https://vercel.com/docs/sandbox), on localhost too, which needs the linked project.
 
@@ -57,7 +62,7 @@ Run the tests with `npm test`. The first run creates a `foundry_test` database o
 Linking a Vercel project gives Foundry an OIDC token, which it uses for AI Gateway, Vercel Sandbox, and [Vercel Connect](https://vercel.com/docs/connect) sign-in to MCP servers. Without it, MCP sign-in falls back to Foundry's own OAuth, which only some servers support.
 
 1. Link the project from the repo root: `npx vercel link`.
-2. Add `FOUNDRY_SECRETS_KEY` and the Google variables below to the project's environment variables in the Vercel dashboard. The Neon integration sets `DATABASE_URL` and friends; it's connected to Development only, so production needs its own database.
+2. Add `FOUNDRY_SECRETS_KEY`, `BETTER_AUTH_SECRET`, and the Google variables below to the project's environment variables in the Vercel dashboard. The Neon integration sets `DATABASE_URL` and friends; it's connected to Development only, so production needs its own database.
 3. Pull them, along with the OIDC token, into `.env.local`: `npx vercel env pull .env.local`. This overwrites the file, so keep every variable in Vercel.
 
 The local OIDC token expires after about 12 hours. Run `vercel env pull` again when AI Gateway, the sandbox, or MCP sign-in starts failing.
@@ -90,4 +95,4 @@ Until Google verifies the app, sign-in shows an "unverified app" warning, is cap
 npm run deploy
 ```
 
-The builder's chat is blocked in production until you replace `placeholderAuth()` in `agent/channels/eve.ts` with real auth. Foundry has no accounts yet, so anyone who can reach it can edit any factory. See the [eve deployment docs](https://eve.dev/docs/guides/deployment/vercel) for authentication and environment variables.
+Set `BETTER_AUTH_SECRET` in the Vercel project's Production and Preview environments first. People then sign up on the deployment, and the builder's chat accepts their session. See the [eve deployment docs](https://eve.dev/docs/guides/deployment/vercel) for authentication and environment variables.

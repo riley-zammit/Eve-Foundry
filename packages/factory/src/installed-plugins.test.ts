@@ -35,10 +35,23 @@ const SALES = {
     leftOut: ["4 scripts"],
 };
 
+// Every factory here belongs to one person.
+const OWNER_ID = "owner";
+
 async function createFactory(name: string) {
     return getDb().factory.create({
         data: {
             name,
+            owner: {
+                connectOrCreate: {
+                    where: { id: OWNER_ID },
+                    create: {
+                        id: OWNER_ID,
+                        name: "Ada",
+                        email: "ada@example.com",
+                    },
+                },
+            },
             agents: {
                 create: {
                     slot: ORCHESTRATOR_SLOT,
@@ -68,7 +81,7 @@ describe("installPlugin", () => {
 
         const plugin = await installPlugin(factory.id, SALES);
 
-        const saved = await getFactory(factory.id);
+        const saved = await getFactory(factory.id, OWNER_ID);
         expect(saved?.installedPlugins).toEqual([plugin]);
         expect(plugin).toMatchObject(SALES);
     });

@@ -7,12 +7,84 @@ datasource db {
     provider = "postgresql"
 }
 
+// --- Accounts ---
+// Better Auth (src/accounts.ts) reads and writes these four tables. Its ids are its own random
+// strings, and the field names are the ones it expects.
+
+// A person who signs in to the builder.
+model User {
+    id            String        @id
+    name          String
+    email         String        @unique
+    emailVerified Boolean       @default(false)
+    image         String?
+    createdAt     DateTime      @default(now())
+    updatedAt     DateTime      @updatedAt
+    sessions      UserSession[]
+    accounts      Account[]
+    factories     Factory[]
+}
+
+// A signed-in browser. The cookie holds `token`, signed. Named apart from eve's chat sessions.
+model UserSession {
+    id        String   @id
+    userId    String
+    user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+    token     String   @unique
+    expiresAt DateTime
+    ipAddress String?
+    userAgent String?
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    @@index([userId])
+}
+
+// One way a user signs in. Email and password is provider `credential`, with the password's
+// scrypt hash in `password`. The token fields are for sign-in providers like Google, if added.
+model Account {
+    id                    String    @id
+    userId                String
+    user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+    accountId             String
+    providerId            String
+    accessToken           String?
+    refreshToken          String?
+    idToken               String?
+    accessTokenExpiresAt  DateTime?
+    refreshTokenExpiresAt DateTime?
+    scope                 String?
+    password              String?
+    createdAt             DateTime  @default(now())
+    updatedAt             DateTime  @updatedAt
+
+    @@index([userId])
+}
+
+// Short-lived codes, such as email verification and password reset links.
+model Verification {
+    id         String   @id
+    identifier String
+    value      String
+    expiresAt  DateTime
+    createdAt  DateTime @default(now())
+    updatedAt  DateTime @updatedAt
+
+    @@index([identifier])
+}
+
+// --- Factories ---
+
 // A factory is built around one orchestrator agent (slot 0). Subagents take slots 1-3
 // (a check constraint in the migration enforces the range). Channels and schedules belong
 // to the factory, so they can only ever trigger the orchestrator.
 model Factory {
     id            String         @id @default(cuid())
     name          String
+    // Only its owner can open, edit, or chat with it. Null only for a factory made before
+    // accounts, until the first person to sign up claims it.
+    ownerId       String?
+    owner         User?          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
     createdAt     DateTime       @default(now())
     updatedAt     DateTime       @updatedAt
     // Library folders (LibraryFolder[] in src/index.ts). Only the builder's sidebar reads them.
@@ -26,6 +98,8 @@ model Factory {
     tools            Tool[]
     pluginSecrets    PluginSecret[]
     installedPlugins InstalledPlugin[]
+
+    @@index([ownerId])
 }
 
 // A tool in the library: a catalog template (src/prebuilt-tools.ts) under its own name and

@@ -29,8 +29,9 @@ export function getDb() {
     return globalForDb.foundryDb;
 }
 
-export async function listFactories() {
+export async function listFactories(ownerId: string) {
     return getDb().factory.findMany({
+        where: { ownerId },
         select: {
             id: true,
             name: true,
@@ -40,19 +41,38 @@ export async function listFactories() {
     });
 }
 
-export async function getFactoryName(factoryId: string) {
-    const factory = await getDb().factory.findUnique({
-        where: { id: factoryId },
-        select: { name: true },
+// Every builder action and route that takes a factory id checks this first.
+export async function ownsFactory(userId: string, factoryId: string) {
+    const factory = await getDb().factory.findFirst({
+        where: {
+            id: factoryId,
+            ownerId: userId,
+        },
+        select: { id: true },
     });
-    return factory?.name ?? null;
+    return factory !== null;
 }
 
-// Everything the builder edits, with attachments flattened to id lists.
-export async function getFactory(factoryId: string): Promise<FactoryData | null> {
+// What the chat needs to decide who may talk to a factory. Null when it doesn't exist.
+export async function getFactorySummary(factoryId: string) {
+    return getDb().factory.findUnique({
+        where: { id: factoryId },
+        select: {
+            name: true,
+            ownerId: true,
+        },
+    });
+}
+
+// Everything the builder edits, with attachments flattened to id lists. Null unless the person
+// owns it.
+export async function getFactory(factoryId: string, ownerId: string): Promise<FactoryData | null> {
     const byCreation = { orderBy: { createdAt: "asc" as const } };
     const factory = await getDb().factory.findUnique({
-        where: { id: factoryId },
+        where: {
+            id: factoryId,
+            ownerId,
+        },
         include: {
             agents: {
                 orderBy: { slot: "asc" },
@@ -339,7 +359,8 @@ async function findLibraryTool(factoryId: string, toolName: string) {
 }
 
 // What the runtime reads each turn: every agent in the factory with its attachments resolved.
-// TODO: scope to the caller once Foundry has accounts.
+// Not scoped to a person: the eve channel checks the caller owns the factory before pinning its
+// id to the session.
 export async function loadFactoryConfig(factoryId: string): Promise<AgentConfig[]> {
     const [agents, toolGates, installedPlugins] = await Promise.all([
         getDb().agent.findMany({

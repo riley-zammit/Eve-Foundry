@@ -1,4 +1,6 @@
+import { signedInUser } from "@foundry/factory/accounts";
 import { startSignIn } from "@foundry/factory/auth";
+import { ownsFactory } from "@foundry/factory/db";
 import { NextResponse, type NextRequest } from "next/server";
 import { errorMessage, pendingCookie, signInPage } from "../sign-in";
 
@@ -9,6 +11,11 @@ const PENDING_MAX_AGE_SECONDS = 10 * 60;
 export async function GET(request: NextRequest) {
     const factoryId = request.nextUrl.searchParams.get("factory") ?? "";
     const connectionId = request.nextUrl.searchParams.get("connection") ?? "";
+    const user = await signedInUser(request.headers);
+    const isOwner = user !== null && await ownsFactory(user.id, factoryId);
+    if (!isOwner) {
+        return signInPage({ error: "Sign in to Foundry with the account that owns this factory, then try again." });
+    }
     try {
         const { url, state, pending } = await startSignIn({
             factoryId,

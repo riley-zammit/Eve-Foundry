@@ -31,15 +31,15 @@ Later: compile a factory's config into a standalone eve project for export or de
 - **Tenant isolation:** all config loading goes through one tenant-scoped loader. A bug there leaks data across factories, so test it heavily.
 - **Shared blast radius:** a bad deploy affects every tenant, and deploys reset memo caches. Per-tenant quotas protect against noisy neighbors and feed token billing.
 - **Prompt cache:** switching models mid-session reduces cache reuse.
-- **Single user (descoped):** no accounts or ownership checks. Anyone who can reach the app can edit and chat with any factory, so don't expose it publicly yet. Factories are still isolated from each other.
+- **Accounts:** people sign up with an email and password, and each factory belongs to the person who made it. No teams or sharing yet. See [Accounts](#accounts).
 - **`web_search` per factory:** eve's `web_search` is a provider tool and can only be static, so it can't be switched on per factory. Ours is a `defineTool` that runs the same AI Gateway Exa search (see [Tool templates](#tool-templates-code)).
 - **Browser, the one sandbox with internet:** the opt-in Browser plugin runs Chromium in a second Vercel Sandbox per session with full internet access, apart from the offline one. Nothing crosses from the offline sandbox into it, so websites only see what the model types into the browser tools. Prompt injection can still lead the model to type in data from connections or the conversation, so the plugin carries a warning, the builder asks before adding it, and its tools can be gated. See [Browser](#browser).
 
 ## Implementation (v1)
-- **Layout:** npm workspaces. The root is the eve agent (`agent/`). `apps/web` is the Next.js builder. `packages/factory` holds the Prisma schema and client, the shared types and constants (`src/index.ts`), the database reads (`src/db.ts`), secret encryption (`src/secrets.ts`), and connection sign-in (`src/auth/`).
+- **Layout:** npm workspaces. The root is the eve agent (`agent/`). `apps/web` is the Next.js builder. `packages/factory` holds the Prisma schema and client, the shared types and constants (`src/index.ts`), the database reads (`src/db.ts`), secret encryption (`src/secrets.ts`), builder accounts (`src/accounts.ts`), and connection sign-in (`src/auth/`).
 - **Storage:** Postgres via Prisma, in the tables under [Data model](#data-model). The builder's server actions (`apps/web/app/factories/actions.ts`) do the writes.
 - **Hosting:** Next.js hosts the agent (`withEve`, `eveRoot: "../.."`). The builder's chat calls `/eve/v1/*` on the same origin.
-- **Factory selection:** the chat sends an `x-foundry-factory` header. The eve channel's `onMessage` checks that the factory exists and copies its ID into the session's auth attributes. Dynamic files read it from `auth.initiator`, so it's pinned for the whole session and inherited by subagent sessions.
+- **Factory selection:** the chat sends an `x-foundry-factory` header. The eve channel's `onMessage` checks that the caller owns the factory (see [Accounts](#accounts)) and copies its ID into the session's auth attributes. Dynamic files read it from `auth.initiator`, so it's pinned for the whole session and inherited by subagent sessions.
 - **Live edits:** the builder autosaves. The agent memoizes the factory per turn, so edits apply from the next message.
 - **Wired up:** model, instructions, skills, library tools from templates (`web_fetch`, `web_search`, `decide`, `generate_image`, `generate_video`, `delegate`), plugins (see [Sandboxes](#sandboxes)), MCP connections (https only, no localhost or IP literals; see [MCP tools](#mcp-tools)), service connections (see [Services](#services)), and 3 subagent slots, one level deep. `defaultTools` is off, so a factory only gets the tools attached to it.
 - **Connector catalog:** the Connections **+** opens one list of services from two sources (`apps/web/app/factories/connector-catalog/`). The picker never says which source a service came from.
@@ -54,9 +54,21 @@ Later: compile a factory's config into a standalone eve project for export or de
 - **Saved but not live:** channels (the orchestrator's Chat button always works) and schedules.
 - **Not built yet:** API-key/header auth for MCPs, and rendering of approvals/questions in the chat.
 
+### Accounts
+People sign up with an email and password. Each factory belongs to the person who made it (`Factory.ownerId`), and only they can open, edit, or chat with it.
+
+- **Library:** Better Auth (`packages/factory/src/accounts.ts`, `@foundry/factory/accounts`), the same library eve's Web Chat scaffold uses. Sessions live in Postgres, so signing out ends one at once. Its tables keep the field names it expects; its `session` table is `UserSession`, so it isn't mistaken for eve's chat sessions.
+- **Pages:** `/sign-up` and `/sign-in` (`apps/web/app/(account)/`) share one form. It calls `/api/auth` from the browser, so Better Auth's origin check and rate limits apply (3 tries per 10 seconds per IP, production only). Sign out is a server action on the home page. `apps/web/proxy.ts` sends signed-out visitors to `/sign-in?next=…` before a builder page renders; it only checks that the cookie exists.
+- **Builder checks:** every server action that takes a factory id calls `requireFactoryOwner` (`apps/web/app/account.ts`) first. The home page lists only the person's factories, the builder page opens only theirs, and `/oauth/start` refuses anyone else.
+- **Chat:** the builder's chat is same-origin, so the session cookie reaches `/eve/v1/*`. The eve channel's first auth entry (`builderSession`, `agent/lib/chat-access.ts`) turns it into a `user` caller. `onMessage` (`chatFactory`) only pins a factory that caller owns, and someone else's factory gets the same 404 as a missing one. Operators (`localDev()` and this project's Vercel OIDC tokens) can reach any factory, or none.
+- **Factories from before accounts:** they have no owner until the first person to sign up claims them. That's the only reason `ownerId` is nullable; once every database is claimed, a migration can require it. Deleting a person deletes their factories.
+- **`BETTER_AUTH_SECRET`:** signs the session cookie. Production refuses to start without it; development falls back to Better Auth's default.
+- **Hosts:** sign-in only answers for localhost in development, and for the deployment's own Vercel URLs in production (`VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL`). Another custom domain needs adding to `allowedHosts`.
+- **Not built yet:** email verification and password reset (both need an email sender), Google sign-in, and teams.
+
 ### Connection sign-in
 One module, `packages/factory/src/auth/` (`@foundry/factory/auth`), handles every sign-in. A service connection always uses **`google`** (`auth/google.ts`; see [Services](#services)). An MCP server tries three methods in this order:
-1. **`vercel-connect`** (`auth/vercel-connect.ts`): Connect provisions a managed OAuth connector for the server URL (`POST /v1/connect/connectors/managed/oauth`, UID `host/foundry-<urlhash>`), runs the OAuth, and keeps the tokens. The subject is the connection (`foundry-connection-<id>`) until there are accounts. Needs the Vercel OIDC token, so locally it needs `vercel link` and `vercel env pull`. Without one, Foundry falls back to its own client.
+1. **`vercel-connect`** (`auth/vercel-connect.ts`): Connect provisions a managed OAuth connector for the server URL (`POST /v1/connect/connectors/managed/oauth`, UID `host/foundry-<urlhash>`), runs the OAuth, and keeps the tokens. The subject is the connection (`foundry-connection-<id>`) until sign-ins are per user. Needs the Vercel OIDC token, so locally it needs `vercel link` and `vercel env pull`. Without one, Foundry falls back to its own client.
 2. **`client-metadata`** (`auth/oauth.ts`): Foundry's own OAuth client, identified by the document at `/oauth/client-metadata.json` (its URL is the client id). Only on a public https origin, and only for servers that advertise `client_id_metadata_document_supported`.
 3. **`dynamic-registration`** (`auth/oauth.ts`): Foundry registers itself at the server's `registration_endpoint` once per issuer and redirect URI, and caches the result in `RegisteredClient`.
 
@@ -138,6 +150,7 @@ Some products have no MCP server we can sign in to, so Foundry connects to them 
 ### Stored: Postgres
 ```mermaid
 erDiagram
+    USER ||--o{ FACTORY : owns
     FACTORY ||--|| AGENT : "orchestrator, slot 0"
     FACTORY ||--o{ AGENT : "subagents, slots 1-3"
     FACTORY ||--o{ SKILL : library
@@ -155,8 +168,14 @@ erDiagram
     FACTORY ||--o{ PLUGIN_SECRET : "sets env for plugins"
     FACTORY ||--o{ TOOL_GATE : "approvals per tool"
 
+    USER {
+        string id PK "Better Auth's"
+        string name
+        string email "unique"
+    }
     FACTORY {
         string id PK "cuid"
+        string ownerId FK "null only before accounts"
         string name
         datetime createdAt
         datetime updatedAt
@@ -381,7 +400,7 @@ Session state, which eve keeps:
 
 ### Planned additions
 - Header/API-key credentials for MCP connections, stored in `ConnectionCredential` like the OAuth tokens.
-- Per-user sign-ins once there are accounts: the Connect subject becomes the user, and chat sign-in through eve's interactive authorization can sit on the same storage.
+- Per-user connection sign-ins: the Connect subject becomes the user, and chat sign-in through eve's interactive authorization can sit on the same storage.
 - `Usage` (factory, agent, model, tokens per turn), for quotas and billing.
 - `FactoryVersion` (immutable snapshots) if sessions need to stay on the config they started with.
 
@@ -390,6 +409,7 @@ Session state, which eve keeps:
 - **Postgres:** Neon Postgres `foundry-dev` (iad1, free plan), provisioned through the Vercel Marketplace and connected to the `eve-foundry` project's Development environment. `vercel env pull .env.local` writes `DATABASE_URL` (pooled, used by the app) and `DATABASE_URL_UNPOOLED` (direct, used by `prisma migrate` and the tests' `foundry_test` database) into the root `.env.local`. `apps/web/.env.local` is a symlink to it. Both are gitignored, so recreate them on a new machine.
 - **Commands:** `npm install`, then `npm run db:migrate` (migrates and regenerates the Prisma client), then `npm run dev:web` (Next.js plus the eve agent). Pick a free port with `-p`; 3123 is taken by an unrelated server on this machine.
 - **`FOUNDRY_SECRETS_KEY`:** in `.env.local`, 32 random bytes in base64 (`openssl rand -base64 32`). Needed in every environment; changing it makes stored plugin secrets unreadable.
+- **`BETTER_AUTH_SECRET`:** signs account session cookies, also `openssl rand -base64 32`. Required in production and preview; optional locally. Changing it signs everyone out.
 - **Google sign-in (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`):** Without them, service connections can be added but not signed in to. Set them up once in a Google Cloud project:
   1. Turn on the Gmail, Google Calendar, and Google Sheets APIs.
   2. Set up the OAuth consent screen: External, Foundry's name, privacy policy, and domain. Add the scopes under [Services](#services).
@@ -406,7 +426,10 @@ Session state, which eve keeps:
 - **Unsaved edits on leave:** edits made less than 600ms before leaving the page are lost, because pending saves aren't flushed. A failed save shows "Save failed" until reload.
 - **No automated tests:** everything was checked by hand in headless Chrome and with SQL queries. The tenant-scoped loader and the save actions should get tests first.
 - **Git:** nothing after eve's initial commit has been committed.
-- **Connection sign-ins aren't per user:** each connection has one sign-in that every chat and schedule in its factory uses. That's acceptable while Foundry has one user.
+- **Connection sign-ins aren't per user:** each connection has one sign-in that every chat and schedule in its factory uses. That's acceptable while each factory has one owner.
+- **A session id is the only lock on a conversation:** eve doesn't check who may use a session. `onMessage` checks the factory a message names, but a follow-up or stream for someone else's session id would still be accepted. Ids are random and stay in the browser that made them. Closing this needs a session-to-owner record checked in route auth.
+- **Signed-out chat in `next dev`:** `localDev()` accepts browser requests on a dev server, so locally a signed-out browser can chat with any factory. Production rejects them.
+- **Sign-in rate limits are per instance:** Better Auth counts attempts in memory, so each serverless instance counts on its own. `rateLimit.storage: "database"` would share the count.
 - **Google sign-in tested with a stubbed Google only:** the consent URL, code exchange, refresh, rejected refresh, partial grants, and every tool's request were checked against a stubbed Google (one-off script, not checked in). No real Google app exists yet.
 - **Sign-in tested with a fake server only:** discovery ran against the real catalog servers. The callback, storage, and refresh lock were tested against a stubbed OAuth server (one-off script, not checked in). Neither the Connect path nor a real consent screen has been tried, because the repo isn't `vercel link`ed and needs a person to approve.
 
