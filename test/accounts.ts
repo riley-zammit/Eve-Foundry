@@ -1,6 +1,7 @@
 import { auth } from "@foundry/factory/accounts";
 
-export const ORIGIN = "http://localhost:3000";
+// The UI tests' server runs on another port, so they set FOUNDRY_TEST_ORIGIN.
+export const ORIGIN = process.env.FOUNDRY_TEST_ORIGIN ?? "http://localhost:3000";
 export const PASSWORD = "correct horse battery";
 
 // The headers a browser on the builder sends, signed in when there's a cookie. Better Auth reads

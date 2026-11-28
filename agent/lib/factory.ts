@@ -109,6 +109,16 @@ const MODEL_OPTIONS = {
 
 export function factoryModel() {
     return defineDynamic(async (ctx: DynamicModelContext) => {
+        // UI tests run every factory on a deterministic model, so no turn calls a provider.
+        if (process.env.FOUNDRY_E2E === "1") {
+            const { mockModel } = await import("eve/evals");
+            const { e2eReply, E2E_CONTEXT_WINDOW_TOKENS } = await import("./e2e-model");
+            return {
+                model: mockModel(e2eReply),
+                modelContextWindowTokens: E2E_CONTEXT_WINDOW_TOKENS,
+                modelOptions: MODEL_OPTIONS,
+            };
+        }
         const agent = await loadAgentConfig(ctx, ORCHESTRATOR_SLOT);
         return {
             model: agent?.model || DEFAULT_MODEL,

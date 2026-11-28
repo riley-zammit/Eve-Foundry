@@ -827,7 +827,9 @@ export function FactoryBuilder({
                     <Link href="/" className="text-sm text-zinc-400 hover:text-white">Foundry</Link>
                     <span className="text-zinc-700">/</span>
                     <span className="text-sm font-semibold">{orchestrator.name || "Untitled factory"}</span>
-                    <span className={saveState === "error" ? "text-xs text-red-400" : "text-xs text-zinc-500"}>{saveLabels[saveState]}</span>
+                    <span role="status" aria-label="Save status" className={saveState === "error" ? "text-xs text-red-400" : "text-xs text-zinc-500"}>
+                        {saveLabels[saveState]}
+                    </span>
                 </div>
                 <button onClick={exportFactory} className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:border-zinc-500">
                     Export JSON

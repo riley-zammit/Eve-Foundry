@@ -1,529 +1,227 @@
 # Testing plan
 
-Foundry has no automated tests and no CI. `architecture.md` says the tenant-scoped loader and the save actions should get tests first, so this plan starts there and follows the integration-first approach in `.agents/skills/testing`.
+Focused on the parts of Foundry where a bug leaks data, loses work, or breaks the product. Not aiming for coverage. Follows `.agents/skills/testing`: real HTTP contracts, real Postgres, mock only third parties.
 
-## What we're testing
+**To execute:** the work is split into 19 subagent-sized chunks in `testing/`. Start with `testing/README.md` for the dependency graph and the prompt to hand each subagent.
 
-The backend has four surfaces:
+## Where we are
 
-- **Server actions** in `apps/web/app/factories/actions.ts`. These are plain async functions.
-- **Route handlers** under `apps/web/app/oauth/*`. Each is a `GET(NextRequest)` that returns a `Response`.
-- **Data layer** in `packages/factory/src/db.ts` (`loadFactoryConfig`, `getFactory`) and `packages/factory/src/auth/*` (sign-in, token refresh).
-- **eve dynamic files** in `agent/lib/factory.ts`, which build each factory's agent before every model call.
+The harness exists and works (`vitest.config.ts`, `test/`):
 
-The UI is the builder in `apps/web/app/factories/[factoryId]/`. It autosaves each edit through the server actions above. Phase 6 covers a few of its flows end to end.
+- `test/global-setup.ts` creates `foundry_test` on the same server and runs `prisma migrate deploy`.
+- `test/database.ts` has `resetDatabase()`, which truncates everything but `_prisma_migrations`.
+- `test/accounts.ts` drives Better Auth's real HTTP handler: `signUp`, `signUpWithCookie`, `browserHeaders`.
+- Files run one at a time because they share a database.
 
-The third parties we'll mock:
+Already covered:
 
-- MCP servers and their OAuth servers
-- Google's token endpoint and APIs
-- Vercel Connect and Vercel OIDC
-- ClawHub
-- AI Gateway
+| Area | File |
+|---|---|
+| Sign-up, sign-in, forged cookie, factory ownership, first-user claim | `packages/factory/src/accounts.test.ts` |
+| Who may chat with which factory (`builderSession`, `chatFactory`) | `agent/lib/chat-access.test.ts` |
+| Plugin install/uninstall against the DB | `packages/factory/src/installed-plugins.test.ts` |
+| MCP client against a local fake server | `packages/factory/src/mcp.test.ts` |
+| Browser tools, long results, MCP output parsing, marketplace parsing | `agent/lib/*.test.ts`, `apps/web/.../marketplace.test.ts` |
 
-The database is Postgres 17 from Homebrew. Docker isn't installed.
+No CI. No UI tests. No tests for the save actions, the tenant loader, secrets, OAuth sign-in, or the sandbox CLI boundary.
 
-## Tooling
+## What matters most
 
-### Test runner
+Ranked by blast radius. Each item says why it's on the list.
 
-- Use **Vitest** with one root `vitest.config.ts`.
-- Split it into two projects:
-  - `unit`: files named `*.test.ts`. No database. Runs in parallel.
-  - `db`: files named `*.db.test.ts`. Uses the real database. Runs one file at a time.
-- Vitest compiles TypeScript itself, so the TS 7 (root) and TS 5 (`apps/web`) split doesn't matter.
-- Exclude `apps/web/e2e/`, which Playwright runs.
+1. **Server actions reject other people's factories.** Every action in `apps/web/app/factories/actions.ts` and `connect.ts` starts with `requireFactoryOwner`. One missing call lets anyone edit anyone's factory by guessing an id. Nothing tests this today.
+2. **`loadFactoryConfig` is tenant-scoped.** `architecture.md` calls this out: a bug here puts factory A's skills, tools, or connections into factory B's agent. Nothing tests this today.
+3. **Secrets never leave the database in plaintext.** `getFactory` output, `listMcpTools` results, and CLI tool output must not carry tokens or plugin env values.
+4. **OAuth callback can't be forged.** `/oauth/callback` trusts a cookie plus `state`. A hole here stores someone else's token on your connection, or yours on theirs.
+5. **Sandbox CLI boundary.** `cliTool` is the one place model-controlled strings turn into shell commands. Allow list and quoting must hold.
+6. **The product is usable end to end.** Sign up, build a team, attach things, sign in to a connection, chat with it. The builder autosaves 600ms after each edit and that's the only way work is kept, so every UI flow ends by checking the database holds what the screen showed.
 
-### HTTP contract
+Everything below maps to one of these.
 
-- There's no Express app or `http.Server`, so Supertest has nothing to bind to.
-- Instead, call the route handlers directly with a real `NextRequest`, then assert on the `Response`: status, `set-cookie`, and body. This tests the same request/response contract without opening a port.
-- Call server actions directly, like any other function.
-- **This departs from the testing skill. Confirm before we build it.**
+## Phase 1: Ownership on every action
 
-### Database
+File: `apps/web/app/factories/actions.test.ts`
 
-- Use a separate `foundry_test` database on the local Postgres.
-- globalSetup runs `prisma migrate deploy` against it once.
-- `beforeEach` truncates every table except `_prisma_migrations`.
-- Real migrations run, so the check constraint on `Agent.slot`, the unique keys, and the cascades are all exercised.
-- **Safety guard:** globalSetup refuses to run unless `DATABASE_URL` contains `_test`, so truncation can never touch the dev database.
-- `getDb()` keeps one client on `globalThis`, so the test env must be set before anything calls it. Disconnect in `afterAll`.
+Server actions are plain async functions once `headers()` resolves. `vi.mock("next/headers")` returns the signed-in person's cookie headers from `test/accounts.ts`, and `vi.mock("next/navigation")` makes `redirect` throw something we can assert on. Those are framework boundaries, not app code. Confirm this works before writing the rest.
 
-### External HTTP
+One table-driven test, not one per action:
 
-- Use **MSW** (`msw/node`) to intercept `fetch`.
-- Set `onUnhandledRequest: "error"` so nothing reaches the real network.
-- A local fake server won't work, because `isAllowedMcpUrl` blocks localhost. The fake MCP and OAuth server lives at `https://mcp.example.test` instead.
-- Handlers keep hit counters, so tests can assert things like "the token endpoint was called once".
+- Seed Ada and Grace. Ada owns factory A.
+- For every exported action that takes a `factoryId` (`saveAgent`, `saveSkill`, `saveConnection`, `saveTool`, `saveChannel`, `saveSchedule`, `saveFolders`, `deleteItem`, `addPlugin`, `removePlugin`, `savePluginSecret`, `saveToolGate`, plus `listMcpTools` and `signOutOfConnection` from `connect.ts`):
+  - signed in as Grace, calling it with A's id throws "This factory doesn't exist."
+  - signed out, it redirects to `/sign-in`
+  - afterwards, A's rows are byte-for-byte unchanged
+- The list of actions is derived from the module's exports, so a new action that forgets `requireFactoryOwner` fails the test rather than slipping through.
 
-### Vercel Connect
+Then the few save behaviours that lose data or cross tenants if wrong:
 
-- `vi.mock("@vercel/connect")` and `vi.mock("@vercel/oidc")`. They're third-party SDKs, so mocking them is allowed.
+- `saveAgent` drops skill, tool, and connection ids that belong to another factory, even when the caller owns the factory being saved.
+- `saveAgent` with an id from factory B, called as B's owner but targeting A's row id, leaves A's row unchanged. (The upsert fails on the unique key today; pin that it fails rather than succeeds.)
+- `deleteItem` on the orchestrator is refused.
+- `deleteItem` on a connection removes its credential and `connectionId:*` gates. Deleting a tool removes its gate.
+- `saveConnection` with a changed URL deletes the credential, so a token for server X is never sent to server Y.
+- `createFactory` sets `ownerId` to the signed-in user and redirects to `/factories/:id`.
 
-### Time
+## Phase 2: Tenant loader
 
-- Use `vi.useFakeTimers({ toFake: ["Date"] })`.
-- Faking every timer can hang the pg pool. Faking only `Date` is enough for token expiry and the 10-minute sign-in limit.
+File: `packages/factory/src/db.test.ts`
 
-### Env
-
-Test setup sets:
-
-- `DATABASE_URL` pointing at `foundry_test`
-- a fixed test `FOUNDRY_SECRETS_KEY`
-- test values for `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
-
-## File layout
-
-Tests sit next to the code they test. Shared setup lives in one root `test/` folder.
-
-```
-vitest.config.ts
-test/
-  global-setup.ts      # _test guard, then migrate deploy
-  setup.db.ts          # env, truncate before each test, MSW lifecycle, disconnect
-  seed.ts              # seedFactory({ skills, tools, connections, subagents, gates, credential })
-  oauth-server.ts      # MSW handlers for a fake MCP + auth server, with hit counters
-
-packages/factory/src/index.test.ts
-packages/factory/src/secrets.test.ts
-packages/factory/src/db.db.test.ts
-packages/factory/src/auth/oauth.db.test.ts
-packages/factory/src/auth/index.db.test.ts
-
-apps/web/app/factories/actions.db.test.ts
-apps/web/app/factories/connect.db.test.ts
-apps/web/app/oauth/oauth.db.test.ts
-apps/web/app/oauth/sign-in.test.ts
-apps/web/app/factories/[factoryId]/_components/schedule.test.ts
-apps/web/app/factories/[factoryId]/_components/builder.test.ts
-apps/web/app/factories/[factoryId]/_components/activity.test.ts
-
-agent/lib/factory.db.test.ts
-agent/lib/gates.test.ts
-agent/lib/plugin-tools.db.test.ts
-agent/channels/eve.db.test.ts
-
-apps/web/playwright.config.ts
-apps/web/instrumentation.ts      # starts MSW only when FOUNDRY_E2E=1
-apps/web/e2e/home.spec.ts
-apps/web/e2e/builder.spec.ts
-apps/web/e2e/sign-in.spec.ts
-```
-
-Arrange with `seedFactory` (Prisma directly). Act with the real action, route, or loader. Assert by querying the database afterwards.
-
-## Phase 0: Infrastructure
-
-1. Add `vitest` and `msw` as root dev dependencies.
-2. Add scripts: `test`, `test:unit`, `test:db`, and `db:test:prepare` (creates `foundry_test` and migrates it).
-3. Write `vitest.config.ts` and the `test/` files above.
-4. **Spike:** confirm Vitest can import `actions.ts`. It has `"use server"` and calls `redirect` from `next/navigation`. Find out what `redirect` throws, so `createFactory` can assert on the redirect path.
-5. **Spike:** confirm an eve `defineDynamic(...)` result can be called with a hand-built context (`session.auth.initiator.attributes.factoryId`, `memo`, `turn`). Phase 5 depends on this.
-6. Add a GitHub Actions workflow:
-   - a `postgres:17` service container
-   - `npm ci`
-   - `prisma migrate deploy`
-   - `vitest run`
-   - `playwright test`, once Phase 6 lands
-
-## Phase 1: Tenant isolation and the loader
-
-File: `packages/factory/src/db.db.test.ts`
-
-This comes first. A bug here leaks one factory's data into another.
-
-### `loadFactoryConfig` isolation
-
-- Seed factories A and B with same-named skills, tools, and connections.
-- `loadFactoryConfig(A)` returns only A's items.
-- `loadFactoryConfig(A)` returns only A's tool gates.
-- An unknown factory id returns `[]`.
-
-### What it drops
-
-- Tools whose template left the catalog
-- Unknown plugin ids
-- Unknown services
-- MCP URLs that fail the safety check: `http:`, localhost, `.local`, IP literals
-
-### How it resolves
-
-- An empty skill description becomes "Load when relevant."
-- An empty agent description becomes "The <name> specialist."
-- Tools get their template's description and model when theirs are empty.
-- Service connections go in `services`, not `mcps`.
-- `allowedTools` is `null` (every tool), `[]` (none), or a list, depending on `restrictTools`.
+- Seed A and B with same-named skills, tools, connections, and gates. `loadFactoryConfig(A)` returns only A's, for every collection. Unknown id returns empty.
+- Connections with unsafe URLs (`http:`, localhost, `.local`, IP literal) are dropped. This is the only line between a connection URL and the agent fetching from inside the deployment.
 - `signedInAt` is set only when the credential's `serverUrl` matches the connection's current URL.
+- `getFactory` serialized to JSON contains no `encrypted`, `accessToken`, `refreshToken`, or plugin secret value. Seed real ones first so the assertion has teeth.
+- `loadToolModel` throws for a tool that belongs to another factory.
 
-### `getFactory`
+## Phase 3: Secrets
 
-- The output never includes `encrypted`, tokens, or plugin secret values anywhere. Check the serialized JSON.
-- Plugin secrets show up as names only.
-- A sign-in for an old URL shows as `signIn: null`.
+File: `packages/factory/src/secrets.test.ts`
 
-### `loadToolModel`
+Pure crypto plus two DB checks. Small, but a regression here is unrecoverable.
 
-- Returns the tool's model override, or the template's default.
-- Throws for a tool name that belongs to another factory.
+- Encrypt then decrypt round-trips. Tampered ciphertext fails. A different context fails, so a token copied to another connection's row is useless.
+- A key that isn't 32 bytes gives the setup error, not a silent weak key.
+- `storePluginSecret` stores something that isn't the plaintext. `loadPluginEnv` returns only the names asked for, and only for that factory.
 
-## Phase 2: Save actions
+## Phase 4: OAuth sign-in routes
 
-File: `apps/web/app/factories/actions.db.test.ts`
+File: `apps/web/app/oauth/oauth.test.ts`
 
-Each test calls the action, then queries the database to confirm the result.
+The route handlers are `GET(NextRequest) => Response`. Call them directly and assert status, `set-cookie`, and the DB. The fake authorization server follows `packages/factory/src/mcp.test.ts`: a local `node:http` server. `isAllowedMcpUrl` blocks localhost, so either the fake server needs a public-looking hostname mapped in tests, or `startSignIn` needs an injectable fetch. Decide this first; it's the one open design question.
 
-### `createFactory`
+- `GET /oauth/start` as a non-owner returns the error page and sets no cookie.
+- `GET /oauth/start` as the owner redirects with PKCE and `state`, and sets an httpOnly cookie scoped to `/oauth/callback`.
+- `GET /oauth/callback` with the cookie and a valid code stores an encrypted `ConnectionCredential` and clears the cookie.
+- Each of these returns the error page and writes no credential: missing cookie, tampered cookie, wrong `state`, attempt older than 10 minutes (fake `Date` only), `iss` mismatch, server `error` parameter, connection URL changed mid-flow.
+- `connectionToken`: expired token is refreshed once even when two calls race (proves the row lock). `invalid_grant` sets `needsReconnect`.
+- `signOutOfConnection` deletes the credential row.
 
-- Creates the orchestrator at slot 0 with the default model.
-- Creates `web_search` and `web_fetch` tools and attaches them to the orchestrator.
-- Creates the web channel.
-- Redirects to `/factories/:id`.
-- A blank name becomes "Untitled factory".
+Vercel Connect and Google get `vi.mock` for their SDKs. Only one Google test: a grant missing a requested scope is refused.
 
-### `saveAgent`
+## Phase 5: Sandbox CLI boundary
 
-- Skill, tool, and connection ids from another factory are silently dropped.
-- Attachments are replaced, not merged.
-- Renaming the orchestrator renames the factory.
-- `toolAllow` maps to `restrictTools` and `allowedTools`.
-- Unknown plugin ids are filtered out.
-- The database rejects slot 4 (check constraint) and a second slot 0 (unique key).
+File: `agent/lib/plugin-tools.test.ts`
 
-### Saving across factories
+Uses a fake `SandboxSession` that records commands, the same shape as `agent/lib/browser-tools.test.ts`.
 
-- Saving factory A's skill, tool, connection, or agent id through factory B must leave A's row unchanged.
-- Today the upsert finds nothing in B, tries to create the row, and fails on the unique id. The test pins this down. See open question 3.
+- A program outside `cli.programs` is refused before any sandbox call.
+- `'; rm -rf /'` arrives as one quoted argument.
+- Every value in the plugin's env is replaced in stdout and stderr before the model sees it.
+- A missing env var fails before the sandbox starts and names the variable.
 
-### `saveSkill`
+## Phase 6: UI user flows
 
-- Names are slugged.
-- An empty name becomes `skill`.
-
-### `saveConnection`
-
-- Names are slugged with no `_`.
-- Changing the URL deletes the credential.
-- `service` can't change after creation.
-- A service's URL is always saved as empty.
-- An unknown service throws.
-
-### `saveTool`
-
-- The template can't change after creation.
-- Reserved names (plugin tool names, `subagent_N`) are rejected.
-- Templates without a model never store one.
-- Descriptions are cut to 10,000 characters.
-- An unknown template throws.
-
-### `saveChannel` and `saveSchedule`
-
-- An unknown channel kind throws.
-- A second channel of the same kind in one factory is rejected.
-- Schedules save their fields as given.
-
-### `saveFolders`
-
-- Malformed folders are dropped.
-- Folder names are cut to 80 characters.
-
-### `deleteItem`
-
-- The orchestrator can't be deleted.
-- Deleting a subagent, skill, or tool cascades to its attachment rows.
-- Deleting a tool deletes its gate.
-- Deleting a connection deletes its `connectionId:*` gates and its credential.
-- Deleting an id that belongs to another factory does nothing.
-
-### `savePluginSecret`
-
-- An unknown plugin throws.
-- A name the plugin doesn't declare throws.
-- An empty value deletes the secret.
-- The stored row isn't the plaintext, and decrypts back to it.
-- Values over 16,384 characters are rejected.
-
-### `saveToolGate`
-
-- `run: never` with `result: never` deletes the row.
-- `result` is only kept for library tools. Plugin and connection tools get `never`.
-- An invalid `run` value becomes `never`.
-- The criterion is trimmed.
-
-## Phase 3: Sign-in
-
-Files: `packages/factory/src/auth/*.db.test.ts`, `apps/web/app/oauth/oauth.db.test.ts`, and `apps/web/app/factories/connect.db.test.ts`. All use the MSW fake server.
-
-### Discovery
-
-- Follows the 401 `WWW-Authenticate` header to resource metadata, then to authorization-server metadata.
-- Falls back to the well-known paths when the header doesn't say.
-- Rejects an issuer that doesn't match its metadata.
-- Rejects a resource that isn't a prefix of the server URL.
-- Rejects endpoints that aren't public https.
-- Doesn't follow redirects.
-
-### Client choice
-
-- Picks client-metadata when the server supports it and Foundry is on a public origin.
-- Otherwise uses dynamic registration.
-- Two sign-ins to the same server call the registration endpoint once, and reuse the cached `RegisteredClient` row.
-
-### The full route flow
-
-- `GET /oauth/start`:
-  - redirects to the consent page with PKCE and `state`
-  - sets an httpOnly cookie scoped to `/oauth/callback`
-- `GET /oauth/callback` with the cookie and a code:
-  - stores an encrypted `ConnectionCredential`
-  - returns a 200 page that posts the `foundry:sign-in` message
-  - clears the cookie
-
-### Callback rejections
-
-Each of these returns 400 and writes no credential row:
-
-- missing cookie
-- tampered cookie
-- wrong `state`
-- attempt older than 10 minutes
-- connection URL changed during the sign-in
-- `iss` doesn't match the issuer
-- the server sent an `error` parameter
-
-### `connectionToken`
-
-- A fresh token is returned without a refresh.
-- A URL other than the one that signed in throws `NotSignedInError`.
-- Another factory's connection id throws `NotSignedInError`.
-- An expired token is refreshed, and a rotated refresh token is saved.
-- A server that doesn't rotate keeps the old refresh token.
-- `invalid_grant` sets `needsReconnect`, and later calls throw `NotSignedInError`.
-- **Concurrency:** two refreshes at once hit the token endpoint once. This proves the row lock works.
-- Tokens copied to another connection's row fail to decrypt.
-
-### Google
-
-- Missing `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` gives a clear error.
-- A grant missing any requested scope is refused.
-- Refresh reads the client secret from env, not from the stored tokens.
-
-### Vercel Connect
-
-- Without an OIDC token, sign-in falls back to Foundry's own client.
-- Signing out revokes the Connect grant.
-- Deleting the connection revokes the Connect grant.
-- A signed-out Connect grant sets `needsReconnect`.
-
-### `listMcpTools`
-
-- Lists tools from a JSON reply and from an SSE reply.
-- Sends the token only to the URL that signed in. An unsaved URL edit lists without one.
-- Refuses redirects.
-- Rejects non-public URLs before any request.
-
-## Phase 4: Unit tests
-
-Pure logic. No network, no database.
-
-### `packages/factory/src/index.ts`
-
-- `isAllowedMcpUrl`, as a list of cases:
-  - allows a normal `https://` host
-  - rejects `http://`
-  - rejects `localhost`, `*.localhost`, `*.local`, `*.internal`
-  - rejects IPv4 literals, `[::1]`, and encoded forms like `https://0x7f000001/`
-  - rejects unparseable strings
-- `toSlug` and `toConnectionSlug`
-- `parseFolders`
-- `toolGate`
-- `effectiveToolSettings`
-- `reservedToolNames`
-
-### `packages/factory/src/secrets.ts`
-
-- Encrypt then decrypt returns the original value.
-- A different context fails to decrypt.
-- Tampered ciphertext fails.
-- A key that isn't 32 bytes gives the setup error.
-- An unknown format version fails.
-
-### `packages/factory/src/plugins.ts`
-
-- `cliToolSpec`
-- `pluginToolNames`
-- `pluginOfTool` and `pluginOfSkill`
-
-### Builder helpers
-
-- `schedule.ts`: `toCron` and `fromCron` round-trip every repeat option, and `describeCron` reads them back.
-- `builder.ts`: `uniqueName`, `nextLaneY`, `attachedItems`, `parseConnectionToolId`.
-- `activity.ts`: `canvasActivity` and `agentTraces`.
-
-### `apps/web/app/oauth/sign-in.ts`
-
-- `signInPage` escapes HTML in error messages.
-- It escapes `<` in the script's JSON, so a message can't close the script tag.
-
-### `agent/lib/gates.ts`
-
-- `runPolicy` maps each `run` value to the right eve policy.
-- `connectionHasRunGate` only counts that connection's gates.
-- `connectionRunPolicy` returns `not-applicable` for other connections' tools.
-
-## Phase 5: Agent runtime
-
-Real database, with a hand-built eve context (see the Phase 0 spike).
-
-### `factoryTools` (`agent/lib/factory.db.test.ts`)
-
-- A factory's agent gets exactly its own library tools, plugin tools, and service tools.
-- Service tools are named `<connection>__<tool>` and respect the allow list.
-- A gate with `run` set wraps the tool with an approval policy.
-- `result: always` swaps in the reviewed workflow tool.
-- No `factoryId` in the session returns `null`.
-
-### `factoryConnections`
-
-- `instanceKey` includes the factory id and `signedInAt`.
-- An empty allow list hides the connection.
-- Only signed-in connections get `auth`.
-
-### `cliTool` (`agent/lib/plugin-tools.db.test.ts`)
-
-Uses a fake `SandboxSession` that records commands. It stands in for a process boundary.
-
-- Programs outside the CLI's allow list are refused.
-- `'; rm -rf /'` stays one literal argument.
-- Secret values are redacted from stdout and stderr.
-- A missing env var throws an error that names it.
-- Long output is truncated.
-
-### `channels/eve.ts` `onMessage`
-
-- An unknown factory id throws.
-- A known factory id is pinned into the session's auth attributes, and the title is the factory name.
-
-### `agent/lib/google-api.ts`
-
-- Retries once with a fresh token on a 401 (MSW).
-- Passes Google's error message through.
-
-## Phase 6: UI tests
-
-A handful of Playwright tests for the builder flows the product depends on. Not exhaustive: each one covers a flow where a break would lose someone's work or misreport what's saved. Each test acts through the UI, then checks the database, like the integration tests.
+Playwright in `apps/web`, Chromium only, one worker. Each test is a full user journey: it starts from an empty `foundry_test` (reset with `test/database.ts`), does everything a person would do through the browser, and ends by querying the database to confirm what the screen showed is what was stored. Where a flow needs prior state (a second user, a seeded factory), it's seeded with Prisma, never by clicking through earlier flows again.
 
 ### Setup
 
-- Use `@playwright/test` with Chromium only, in `apps/web`.
-- `apps/web/playwright.config.ts` starts the app with `webServer`:
-  - `next build && next start -p 3200` (3123 is taken on this machine)
-  - `DATABASE_URL` pointing at `foundry_test`
-  - `FOUNDRY_E2E=1`
-- Use one worker. Each test truncates the database with the shared `test/seed.ts` helpers, then seeds what it needs.
-- **Server-side HTTP:** the builder page fetches the AI Gateway model list and ClawHub on the server, where Playwright can't intercept them. `apps/web/instrumentation.ts` starts the MSW server from `test/` only when `FOUNDRY_E2E=1`, with:
-  - a small fixed model list
-  - ClawHub failing, so the connector picker shows Foundry's and Connect's services and its error notice
-  - the fake OAuth server from Phase 3
-- **Browser-side HTTP:** `context.route` stands in for the fake server's consent page and sends the popup straight to `/oauth/callback` with a code.
-- **Waiting:** wait for the header to read "Saved", never a fixed timeout. Saves fire 600ms after the last edit.
-- **Locators:** use roles and visible text. Where a control has no accessible name (the chip's ×, the section + buttons), add an `aria-label` rather than a test id.
-- **Spike:** confirm Playwright's `dragTo` drives the library's HTML5 drag and drop. The rows and cards pass the item through `dataTransfer`, which Chromium supports, but check before writing the attach tests.
+- `apps/web/playwright.config.ts` with `webServer: next build && next start -p 3200`, `DATABASE_URL` pointing at `foundry_test`, `FOUNDRY_E2E=1`.
+- `apps/web/instrumentation.ts` starts MSW when `FOUNDRY_E2E=1`, so server-side fetches don't reach the network: a fixed model list in place of AI Gateway, ClawHub failing (so the picker shows Foundry's and Connect's services and the error notice), and the fake OAuth server from Phase 4.
+- `agent/lib/factory.ts` `factoryModel()` returns eve's `mockModel` when `FOUNDRY_E2E=1`. The mock replies with the names of the tools it was given and, when asked to, calls one. Next hosts the agent under `/eve/v1/*`, so the chat panel talks to the real channel, real auth, and real dynamic files; only the model is fake. This is also the strongest tenant-isolation check we have, because the reply lists exactly the tools the factory's agent was built with.
+- `test/e2e.ts` helpers: `signInAs(context, email)` sets the cookie from `test/accounts.ts`; `seedFactory(ownerId, {...})`; `waitForSaved(page)` waits for the header to read "Saved". No fixed sleeps.
+- Add `aria-label`s to icon-only controls as needed (chip ×, section + buttons). No test ids.
+- Spike `dragTo` against the HTML5 drag-and-drop before writing the attach flows. The library rows and agent cards pass items through `dataTransfer`, which Chromium supports.
 
-### Create a factory (`home.spec.ts`)
+### Flow 1: First visit to first chat (`first-run.spec.ts`)
 
-- Type a name on the home page and press Create.
-- It lands on `/factories/:id`, with the name in the header and on the orchestrator card.
-- The orchestrator shows `web_search` and `web_fetch` chips.
-- Back on the home page, the factory is in the list.
+The whole happy path a new person walks, as one test.
 
-### Edits autosave and survive a reload (`builder.spec.ts`)
+1. Visit `/`. Land on `/sign-in?next=/`.
+2. Click through to sign up. Enter name, email, password. Land on `/`, with the email in the header and "No factories yet."
+3. Type "Support Desk", press Create. Land on `/factories/:id`. The header and the orchestrator card read "Support Desk", and the card shows `web_search` and `web_fetch` chips.
+4. Click Chat on the orchestrator card. Send "hello". A reply appears from the mock model naming `web_search` and `web_fetch`.
+5. Go back to `/`. The factory is in the list. Sign out. Land on `/sign-in`. Visit `/factories/:id` again and get sent to sign in.
 
-- Edit the orchestrator's instructions and rename it.
-- The header goes from "Saving…" to "Saved".
-- After a reload, both edits are still there, and the header shows the new name.
-- The database has the new instructions and the factory's new name.
+DB: one `User` with a hashed password, one `Factory` with `ownerId` set, one `Agent` at slot 0 with the default model, two `Tool` rows attached by `AgentTool`, one web `Channel`.
 
-### Attach and detach
+### Flow 2: Build a team (`build-team.spec.ts`)
 
-- Add a skill, then drag it onto the orchestrator card right away. This covers save order: the skill's create has to land before the agent's save attaches it.
-- The chip appears, and the skill's "Used by" lists the orchestrator.
-- Reload. The chip is still there, and the database has the `AgentSkill` row.
-- Click the chip's ×, then reload. The chip and the row are gone.
+Seeded: a signed-in owner with a fresh factory.
 
-### Deleting an item detaches it everywhere
+1. Rename the orchestrator and edit its instructions. Header goes Saving… → Saved.
+2. Add a skill from the library. Give it a name, a "when to load" line, and markdown content. Drag it onto the orchestrator right away, before the save lands. The chip appears and the skill's "Used by" lists the orchestrator.
+3. Add a subagent. Name it, set "When to delegate", pick a different model from the model picker. Drag the same skill onto it. Add subagents until the button reads 3/3 and is disabled.
+4. Open the tool picker, add `generate_image` twice. The second is named `generate_image_2`. Drag the first onto subagent 1. In its inspector set "Before it runs" to "Every call" and "After it returns" to "Every result".
+5. Reload. Every name, instruction, model, chip, and gate setting is still on screen.
+6. Delete the skill from the library. Both chips vanish without a reload and are still gone after one.
+7. Delete subagent 3. The lane closes up and the add button reads 2/3.
 
-- Seed a skill attached to the orchestrator and to a subagent.
-- Delete it from the library.
-- Both chips disappear without a reload, and stay gone after one.
+DB: `Factory.name` matches the orchestrator rename; `Agent` rows at slots 0–2 with the chosen models; the `Skill` row and both `AgentSkill` rows are gone; two `Tool` rows, one `AgentTool`, one `ToolGate` with `run = always`, `result = always`.
 
-### Subagents stop at three
+### Flow 3: Connect a service and use it (`connection.spec.ts`)
 
-- Add subagents until the button reads 3/3 and is disabled.
-- Each new card sits in the right-hand lane.
-- The database has slots 1, 2, and 3.
+Seeded: a signed-in owner with a factory. The fake OAuth server from Phase 4 is up via MSW.
 
-### Tool picker and gates
+1. Open the connector picker, add an MCP connection at the fake server's URL. Name it.
+2. Click Sign in. The popup goes through `/oauth/start`, a `context.route`-stubbed consent page that redirects straight to `/oauth/callback` with a code, and closes.
+3. The inspector shows the connection signed in without a reload (the `foundry:sign-in` BroadcastChannel message arrived). "Connection tools" in the library lists the fake server's tools.
+4. Drag one connection tool onto the orchestrator. Open chat, send a message. The mock model's reply names `<connection>__<tool>`.
+5. Change the connection's URL. The sign-in status clears.
+6. Sign out of the connection (reset the URL first). Status clears.
 
-- Add `generate_image` twice from the tool picker. The second is named `generate_image_2`.
-- On the first, set "Before it runs" to "Every call".
-- Duplicate it. The copy has the same settings and gate.
-- Reload. Everything is still there, and the database has two `ToolGate` rows.
+DB: after step 3, one `ConnectionCredential` whose stored tokens are not the plaintext the fake server issued; after step 5, zero credential rows; `AgentConnection` row with the allow list holding the one tool.
 
-### Sign in to a connection (`sign-in.spec.ts`)
+### Flow 4: Approvals in chat (`approvals.spec.ts`)
 
-- Seed an MCP connection at the fake server's URL.
-- Click Sign in. The popup goes through `/oauth/start`, the stubbed consent page, and `/oauth/callback`, then closes.
-- The inspector shows the connection signed in without a reload. This proves the BroadcastChannel message arrives.
-- Sign out. The status clears, and the credential row is gone.
+Seeded: a factory whose orchestrator has `generate_image` with `run = always`. The mock model calls it on the first message.
 
-### A failed save says so
+1. Open chat, send a message. An "Approve this call" card appears with the tool name and input.
+2. Deny it. The reply says the call was refused; nothing else ran.
+3. Send again, approve. The mock tool result comes back in the reply.
+4. In the inspector, set "Before it runs" to Off. Wait for Saved. Send again. No approval card this time, which proves edits apply from the next message without a redeploy.
 
-- Make the next save fail: `page.route` aborts the POST that carries the `next-action` header.
-- Edit something.
-- The header reads "Save failed. Reload to see what was kept."
+DB: `ToolGate` row deleted after step 4 (`never`/`never` deletes the row).
 
-### Not covered
+### Flow 5: Another person can't get in (`isolation.spec.ts`)
 
-- The chat. It needs a real model; Phase 7 covers the runtime instead.
-- Edits lost when someone leaves within 600ms. That's a known issue, not behavior to pin.
-- Plugin secret fields, until a plugin declares env vars.
-- Layout, styling, and React Flow sizing.
+Seeded: Ada owns a factory with a skill, a tool, and a signed-in connection. Grace is a separate account.
 
-## Phase 7: Agent evals
+1. Signed in as Grace, visit Ada's factory URL. Not found. The page source contains none of Ada's skill names, tool names, or connection URL.
+2. Grace creates her own factory and opens chat. The mock reply names only her tools.
+3. Grace opens the OAuth start URL with Ada's factory and connection ids. The popup page shows the "account that owns this factory" error and sets no cookie.
+4. Grace's page calls `saveAgent` with Ada's factory id (drive it with `page.evaluate` fetching the action, or by editing the URL param before an edit). The header shows "Save failed".
 
-Kept small.
+DB: Ada's rows are byte-for-byte unchanged from the seed. Grace has no `ConnectionCredential`.
 
-### eve evals with `mockModel`
+### Flow 6: Failure is visible (`save-failed.spec.ts`)
 
-- Seed factories A and B.
-- Chat as A. The mock model reports the tool names it was given.
-- Assert it sees A's tools and none of B's.
-- This is the strongest isolation check, because it goes through the real channel, session, and dynamic files.
-- Needs a test-only model switch, and a way to send `x-foundry-factory` from the eval client.
+1. Open a factory. `page.route` aborts the next request carrying the `next-action` header.
+2. Rename the orchestrator.
+3. Header reads "Save failed. Reload to see what was kept." Reload. The old name is back.
+
+DB: `Agent.name` unchanged.
+
+### Not covered on purpose
+
+- Plugin install and plugin secrets, until a plugin in the catalog declares env vars.
+- Schedules and non-web channels; they're marked coming soon.
+- Export JSON beyond "the download happens".
+- Layout, styling, React Flow sizing, the resize handle.
+- Real model replies. The mock proves the wiring; model quality isn't a UI concern.
+
+## Phase 7: CI
+
+`.github/workflows/test.yml`: `postgres:17` service, `npm ci`, `vitest run`, then `playwright test`. The `test/` harness already derives the test URL from `DATABASE_URL_UNPOOLED`, so CI only sets that.
+
+## Not doing
+
+- Unit tests for slug helpers, cron helpers, canvas layout. Cheap to write, but a bug there is visible and recoverable.
+- Discovery edge cases (metadata fallbacks, client-metadata vs dynamic registration). Covered by hand against real servers; low churn.
+- Separate eve evals through a mock model. The UI flows already chat through the real channel with `mockModel`, and `chat-access.test.ts` pins who can chat with what.
+- Multiple databases per worker. Serial files are fast enough at this size.
+
+## Order
+
+1. Phase 1 (ownership). Biggest hole, smallest effort once the `next/headers` mock works.
+2. Phase 2 (loader).
+3. Phase 3 (secrets). An afternoon.
+4. Phase 5 (CLI boundary). No DB, no network, fast.
+5. Phase 4 (OAuth). Needs the fake-server decision.
+6. Phase 6 (UI), flows 1, 2, and 6 first since they need no OAuth. Flows 3–5 reuse Phase 4's fake server.
+7. Phase 7 (CI), as soon as Phase 1 lands so it runs from then on.
 
 ## Open questions
 
-1. Is it OK to skip Supertest and call the Next route handlers and server actions directly?
-2. Should database tests run one file at a time (simplest), or get one database per worker (faster later)?
-3. Phase 2 will pin down behavior that may be worth fixing:
-   - Saving another factory's id fails with a raw unique-key error instead of a clear one.
-   - `saveToolGate` accepts any `toolKey`, even one that isn't in the factory.
-   - `saveSchedule` doesn't validate cron.
-
-   Fix these, or just record them?
-4. Is a test-only model switch in `agent/agent.ts` acceptable for the Phase 7 evals?
-5. Is a test hook in app code acceptable for the UI tests? `apps/web/instrumentation.ts` would start MSW only when `FOUNDRY_E2E=1`. The alternative is letting the server reach the real AI Gateway and ClawHub, which makes the tests flaky.
-6. The UI tests need `aria-label`s on a few icon-only controls. Is that fine?
-
-## Order of work
-
-1. Phase 0, including both spikes
-2. Phase 1
-3. Phase 2
-4. Phase 4, which can run alongside phases 1 and 2
-5. Phase 3
-6. Phase 6, which reuses Phase 3's fake OAuth server
-7. Phase 5
-8. Phase 7
+1. Phase 1 mocks `next/headers` and `next/navigation` to call server actions directly. Fine, or do you want them driven over HTTP through a running Next server?
+2. Phase 4 fake OAuth server: map a fake hostname, or add an injectable fetch to `startSignIn`?
+3. Phase 6 adds two `FOUNDRY_E2E` hooks in app code: `apps/web/instrumentation.ts` starts MSW, and `factoryModel()` swaps in `mockModel`. OK?
+4. Phase 1 will pin that saving another factory's row id fails with a raw unique-key error. Fix it to a clear error while we're there, or just pin it?

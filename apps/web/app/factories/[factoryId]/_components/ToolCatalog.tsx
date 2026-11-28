@@ -56,6 +56,7 @@ export function ToolCatalog({ tools, onAdd, onClose }: { tools: ToolData[]; onAd
                                                     <button
                                                         type="button"
                                                         onClick={() => onAdd(template)}
+                                                        aria-label={`Add ${template}`}
                                                         className="ml-auto rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-white"
                                                     >
                                                         Add

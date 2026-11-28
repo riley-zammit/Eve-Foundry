@@ -6,13 +6,14 @@ import { testDatabaseUrl } from "./database";
 export async function setup() {
     const testUrl = testDatabaseUrl();
     const adminUrl = new URL(testUrl);
+    const databaseName = adminUrl.pathname.slice(1);
     adminUrl.pathname = "/postgres";
     const client = new pg.Client({ connectionString: adminUrl.toString() });
     await client.connect();
     try {
-        const { rowCount } = await client.query("SELECT 1 FROM pg_database WHERE datname = 'foundry_test'");
+        const { rowCount } = await client.query("SELECT 1 FROM pg_database WHERE datname = $1", [databaseName]);
         if (rowCount === 0) {
-            await client.query("CREATE DATABASE foundry_test");
+            await client.query(`CREATE DATABASE "${databaseName}"`);
         }
     } finally {
         await client.end();

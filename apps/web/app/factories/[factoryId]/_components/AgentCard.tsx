@@ -68,6 +68,8 @@ export function AgentCard({ data, selected }: NodeProps<AgentNode>) {
 
     return (
         <div
+            role="group"
+            aria-label={isOrchestrator ? "Orchestrator" : `Subagent ${agent.slot}`}
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}

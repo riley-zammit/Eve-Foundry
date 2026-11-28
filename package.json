@@ -19,6 +19,7 @@
     "eval": "eve eval",
     "start": "eve start",
     "test": "vitest run",
+    "test:e2e": "npm --workspace web exec playwright test",
     "typecheck": "tsc"
   },
   "dependencies": {
@@ -32,6 +33,7 @@
   },
   "devDependencies": {
     "@types/node": "26.x",
+    "msw": "^3.0.8",
     "typescript": "7.0.2",
     "vitest": "^5.1.2"
   },

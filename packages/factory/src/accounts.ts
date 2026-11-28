@@ -3,7 +3,9 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 import { getDb } from "./db";
 
-const isProduction = process.env.NODE_ENV === "production";
+// Only for the Playwright tests, which run `next start` on localhost.
+const e2e = process.env.FOUNDRY_E2E === "1";
+const isProduction = process.env.NODE_ENV === "production" && !e2e;
 
 // Sign-in only answers requests for these hosts, so a forged Host header can't point its links
 // elsewhere. Locally that's any localhost port; on Vercel, the deployment's own URLs.

@@ -46,7 +46,7 @@ This framework prioritizes a "Rails-like" integration-first Testing Pyramid. It 
 ---
 
 
-## 4. Execution Rules for Claude Code
+## 4. Execution Rules for agents
 1.  **Refuse Mocking Templates:** If asked to write a backend endpoint test using deep repository or ORM mock objects, gently redirect to this document and suggest an integration blueprint instead.
 2.  **Verify DB Schema Side-Effects:** Ensure integration test snippets always conclude with a raw or ORM database query verification step, confirming state matches the API call's promise.
 3.  **Strict Isolation:** Keep the test application instance unbound (`app.listen()` should not fire in the source file exported for testing) so `supertest` can bind dynamically.

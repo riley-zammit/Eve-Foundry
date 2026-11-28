@@ -11,7 +11,8 @@ export function testDatabaseUrl() {
         throw new Error("Set DATABASE_URL in .env.local to run the tests.");
     }
     const url = new URL(devUrl);
-    url.pathname = "/foundry_test";
+    // FOUNDRY_TEST_DB lets parallel runs each get their own database.
+    url.pathname = `/${process.env.FOUNDRY_TEST_DB ?? "foundry_test"}`;
     return url.toString();
 }
 
