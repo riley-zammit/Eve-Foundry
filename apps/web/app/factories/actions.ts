@@ -248,15 +248,31 @@ export async function saveTool(factoryId: string, tool: ToolData) {
     });
 }
 
+// The link isn't saved here: only the bot sets it, in src/channels.ts. A link is to a place on one
+// platform, so a new platform starts unlinked.
 export async function saveChannel(factoryId: string, channel: ChannelData) {
     await requireFactoryOwner(factoryId);
     if (!CHANNEL_KINDS.includes(channel.kind)) {
         throw new Error(`Unknown channel: ${channel.kind}`);
     }
+    const saved = await getDb().channel.findFirst({
+        where: {
+            id: channel.id,
+            factoryId,
+        },
+        select: { kind: true },
+    });
+    const isNewKind = saved !== null && saved.kind !== channel.kind;
+    const unlinked = {
+        placeId: null,
+        linkCode: null,
+        linkCodeExpiresAt: null,
+    };
     const fields = {
         kind: channel.kind,
         enabled: channel.enabled,
         y: channel.y,
+        ...(isNewKind ? unlinked : {}),
     };
     await getDb().channel.upsert({
         where: {

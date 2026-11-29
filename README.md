@@ -15,7 +15,8 @@ A visual builder for teams of AI agents, built on [eve](https://eve.dev). No cod
 - **Keep your factories private.** Sign up with an email and password; only you can open, edit, or chat with your factories.
 - **Keep sign-ins safe.** Passwords and sign-ins are encrypted, and agents never see them.
 - **Export** a team's setup as a file.
-- **Coming soon:** reach your agents from Slack, Discord, Teams, and Telegram, and run tasks on a schedule.
+- **Reach your agents from Slack, Discord, Teams, and Telegram.** Link a workspace, server, organization, or chat to a factory with a code from the builder.
+- **Coming soon:** run tasks on a schedule.
 
 POC factory runs on one shared eve deployment. Recommend forking repo for production to create separate tenants. Factories are stored as data and built into an agent at runtime, so edits apply from the next message without a redeploy. See [architecture.md](architecture.md) for details.
 
@@ -88,6 +89,29 @@ GOOGLE_CLIENT_SECRET=...
 ```
 
 Until Google verifies the app, sign-in shows an "unverified app" warning, is capped at 100 users, and expires after 7 days in testing mode.
+
+## Channels
+
+Slack, Discord, Teams, and Telegram each run on one Foundry bot shared by every factory (`agent/channels/`). [Vercel Connect](https://vercel.com/docs/connect) holds each bot's credentials, so a deployment needs a linked Vercel project. Set up each platform once:
+
+```bash
+eve add channel/slack
+eve add channel/discord --overwrite    # choose the slash command
+eve add channel/teams --overwrite
+eve add channel/telegram --overwrite
+git checkout agent/channels            # keep Foundry's routing hooks
+```
+
+Slack setup reads `agent/channels/slack.ts` and finishes the connector it names. The others write their own channel file, so restore Foundry's afterward. If setup named a connector other than the one in the file, like `telegram/foundry`, put its name in the file's `connect…Credentials(...)` call. Then deploy.
+
+The builder shows where to add each bot when these are set in the Vercel project:
+
+- `SLACK_INSTALL_URL`: the Slack app's install link. Turn on distribution in the app's settings so other workspaces can install it.
+- `DISCORD_INSTALL_URL`: the bot install URL that setup prints.
+- `TEAMS_INSTALL_URL`: where people add the Teams app.
+- `TELEGRAM_BOT_USERNAME`: the bot's username, without `@`. The Telegram channel also needs it to notice mentions in groups.
+
+To link a factory, select its channel in the builder, choose **Get a link code**, add the bot, and send the code from the place it should answer. Each workspace, server, organization, or chat answers as one factory.
 
 ## Deploy
 

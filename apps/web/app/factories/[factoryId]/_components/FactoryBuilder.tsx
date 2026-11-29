@@ -43,6 +43,7 @@ import {
     saveTool,
     saveToolGate,
 } from "../../actions";
+import { unlinkChannel } from "../../channels";
 import { listMcpTools, signOutOfConnection, type McpToolList } from "../../connect";
 import type { GatewayModel } from "../../models";
 import type { Catalog, CatalogConnector } from "../../connector-catalog";
@@ -221,6 +222,20 @@ export function FactoryBuilder({
     function signOut(connectionId: string) {
         setSignIn(connectionId, null);
         queueSave(`signIn:${connectionId}`, () => signOutOfConnection(factory.id, connectionId), 0);
+    }
+
+    // Links aren't saved from here either. The bot links a channel when it gets the code, and this
+    // only mirrors it.
+    function setChannelPlace(channelId: string, placeId: string | null) {
+        setFactory((current) => ({
+            ...current,
+            channels: current.channels.map((channel) => (channel.id === channelId ? { ...channel, placeId } : channel)),
+        }));
+    }
+
+    function unlink(channelId: string) {
+        setChannelPlace(channelId, null);
+        queueSave(`channelLink:${channelId}`, () => unlinkChannel(factory.id, channelId), 0);
     }
 
     // The sign-in popup reports here when it's done. It only says how the connection signed in.
@@ -535,6 +550,7 @@ export function FactoryBuilder({
             kind,
             enabled: true,
             y: nextLaneY(triggers),
+            placeId: null,
         };
         edit("channels", channel, 0);
         select({
@@ -903,6 +919,8 @@ export function FactoryBuilder({
                             onRemovePlugin={removeCatalogPlugin}
                             onAddPluginServer={(server) => void createConnection(server)}
                             onSignOut={signOut}
+                            onChannelLinked={setChannelPlace}
+                            onUnlinkChannel={unlink}
                             onRemove={remove}
                             onDetach={detach}
                             onSelect={select}

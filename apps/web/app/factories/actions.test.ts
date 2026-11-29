@@ -5,6 +5,7 @@ import { signUpWithCookie } from "../../../../test/accounts";
 import { actAs, RedirectError, rowsOf } from "../../../../test/actions";
 import { resetDatabase } from "../../../../test/database";
 import * as actions from "./actions";
+import * as channels from "./channels";
 import * as connect from "./connect";
 
 vi.mock("next/headers", async () => (await import("../../../../test/actions")).nextHeaders);
@@ -61,9 +62,10 @@ const ACTION_CALLS: Record<string, (seed: Seed) => Promise<unknown>> = {
     }),
     saveChannel: (seed) => actions.saveChannel(seed.factoryId, {
         id: "new-channel",
-        kind: "slack",
+        kind: "discord",
         enabled: true,
         y: 0,
+        placeId: null,
     }),
     saveSchedule: (seed) => actions.saveSchedule(seed.factoryId, {
         id: "new-schedule",
@@ -96,6 +98,9 @@ const ACTION_CALLS: Record<string, (seed: Seed) => Promise<unknown>> = {
         url: "https://example.com/mcp",
     }),
     signOutOfConnection: (seed) => connect.signOutOfConnection(seed.factoryId, seed.connectionId),
+    startChannelLink: (seed) => channels.startChannelLink(seed.factoryId, seed.channelId),
+    channelPlace: (seed) => channels.channelPlace(seed.factoryId, seed.channelId),
+    unlinkChannel: (seed) => channels.unlinkChannel(seed.factoryId, seed.channelId),
 };
 
 // Ada's factory, with one of everything an action could change.
@@ -132,7 +137,10 @@ async function seedFactory(ownerId: string): Promise<Seed> {
                 },
             },
             channels: {
-                create: { kind: "web" },
+                create: {
+                    kind: "slack",
+                    placeId: "T0123",
+                },
             },
         },
         include: {
@@ -204,7 +212,7 @@ beforeEach(async () => {
 });
 
 it("covers every exported action", () => {
-    const exported = { ...actions, ...connect };
+    const exported = { ...actions, ...connect, ...channels };
     const exportedActions = Object.entries(exported).filter(([, value]) => typeof value === "function");
     const actionNames = exportedActions.map(([name]) => name);
     const checkedNames = actionNames.filter((name) => name !== "createFactory");

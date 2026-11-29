@@ -297,16 +297,24 @@ model AgentConnection {
     @@id([agentId, connectionId])
 }
 
+// A bot channel answers in one place on Foundry's bot for its platform: a Slack workspace, a
+// Discord server or DM, a Teams organization, or a Telegram chat. See src/channels.ts.
 model Channel {
-    id        String   @id @default(cuid())
-    factoryId String
-    factory   Factory  @relation(fields: [factoryId], references: [id], onDelete: Cascade)
-    kind      String
-    enabled   Boolean  @default(true)
-    y         Float    @default(0)
-    createdAt DateTime @default(now())
+    id                String    @id @default(cuid())
+    factoryId         String
+    factory           Factory   @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+    kind              String
+    enabled           Boolean   @default(true)
+    y                 Float     @default(0)
+    createdAt         DateTime  @default(now())
+    // The platform's id for the place. Null until someone links one.
+    placeId           String?
+    // Sending this to the bot links the place it was sent from. It works once, until it expires.
+    linkCode          String?   @unique
+    linkCodeExpiresAt DateTime?
 
     @@unique([factoryId, kind])
+    @@unique([kind, placeId])
 }
 
 model Schedule {

@@ -137,11 +137,12 @@ export async function getFactory(factoryId: string, ownerId: string): Promise<Fa
         service: service && isServiceId(service) ? service : null,
         signIn: signInStatus(url, credential),
     }));
-    const channels = factory.channels.map(({ id, kind, enabled, y }) => ({
+    const channels = factory.channels.map(({ id, kind, enabled, y, placeId }) => ({
         id,
         kind,
         enabled,
         y,
+        placeId,
     }));
     const schedules = factory.schedules.map(({ id, name, cron, task, enabled, y }) => ({
         id,

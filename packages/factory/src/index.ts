@@ -54,6 +54,23 @@ export function toolGate(run: string | null | undefined, result: string | null |
 
 export const CHANNEL_KINDS = ["web", "slack", "discord", "teams", "telegram"];
 
+// Channels on Foundry's own bot for a platform, shared by every factory. Each one answers in the
+// place it's linked to. Web chat is the builder's.
+export const BOT_CHANNEL_KINDS = ["slack", "discord", "teams", "telegram"] as const;
+export type BotChannelKind = (typeof BOT_CHANNEL_KINDS)[number];
+
+export function isBotChannelKind(value: string): value is BotChannelKind {
+    return (BOT_CHANNEL_KINDS as readonly string[]).includes(value);
+}
+
+// What a bot channel links to on each platform.
+export const BOT_CHANNEL_PLACES: Record<BotChannelKind, string> = {
+    slack: "Slack workspace",
+    discord: "Discord server",
+    teams: "Teams organization",
+    telegram: "Telegram chat",
+};
+
 // --- Builder data: what the builder loads and saves, one entity at a time ---
 
 export type AgentData = {
@@ -140,6 +157,8 @@ export type ChannelData = {
     kind: string;
     enabled: boolean;
     y: number;
+    // Read-only here: linking sets it, and saves ignore it. Null until a bot channel is linked.
+    placeId: string | null;
 };
 
 export type ScheduleData = {

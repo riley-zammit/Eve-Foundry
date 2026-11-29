@@ -1,9 +1,11 @@
 "use client";
 
 import {
+    BOT_CHANNEL_PLACES,
     CHANNEL_KINDS,
     cliToolSpec,
     isAllowedMcpUrl,
+    isBotChannelKind,
     isPluginId,
     isResultApproval,
     isRunApproval,
@@ -16,6 +18,7 @@ import {
     toConnectionSlug,
     toSlug,
     type AgentData,
+    type BotChannelKind,
     type ChannelData,
     type ConnectionData,
     type FactoryData,
@@ -33,9 +36,10 @@ import {
     type ToolGate,
 } from "@foundry/factory";
 import { useEffect, useState, type ReactNode } from "react";
+import { channelPlace, startChannelLink, type ChannelLinkCode } from "../../channels";
 import type { GatewayModel } from "../../models";
 import type { AgentTrace } from "./activity";
-import { attachedItems, CHANNEL_LABELS, gateDetail, parseConnectionToolId, type Collection, type LibraryItem, type Selection } from "./builder";
+import { attachedItems, CHANNEL_LABELS, CHANNEL_LINK_STEPS, gateDetail, parseConnectionToolId, type Collection, type LibraryItem, type Selection } from "./builder";
 import { AttachedGroups } from "./ItemChip";
 import { ModelCapabilities, ModelPicker } from "./ModelPicker";
 import { DEFAULT_TIME, fromCron, isRepeat, MONTH_DAYS, ordinal, pad, REPEAT_LABELS, toCron, WEEKDAYS, type ScheduleTime } from "./schedule";
@@ -55,6 +59,8 @@ type InspectorProps = {
     onRemovePlugin: (pluginId: string) => void;
     onAddPluginServer: (server: PluginServer) => void;
     onSignOut: (connectionId: string) => void;
+    onChannelLinked: (channelId: string, placeId: string) => void;
+    onUnlinkChannel: (channelId: string) => void;
     onRemove: (collection: Collection, id: string) => void;
     onDetach: (agent: AgentData, item: LibraryItem) => void;
     onSelect: (selection: Selection) => void;
@@ -1100,7 +1106,7 @@ function ReasoningTraces({ traces, isOrchestrator }: { traces: AgentTrace[]; isO
     );
 }
 
-function ChannelForm({ channel, factory, onEdit, onRemove }: InspectorProps & { channel: ChannelData }) {
+function ChannelForm({ channel, factory, onEdit, onChannelLinked, onUnlinkChannel, onRemove }: InspectorProps & { channel: ChannelData }) {
     const otherChannels = factory.channels.filter((item) => item.id !== channel.id);
     const takenKinds = otherChannels.map((item) => item.kind);
     const availableKinds = CHANNEL_KINDS.filter((kind) => !takenKinds.includes(kind));
@@ -1113,16 +1119,128 @@ function ChannelForm({ channel, factory, onEdit, onRemove }: InspectorProps & { 
         <>
             <Heading title="Channel" detail="Where people message the factory. Messages go to the orchestrator." />
             <Field label="Platform">
-                <select className={inputClass} value={channel.kind} onChange={(event) => edit({ kind: event.target.value })}>
+                {/* Saving a new platform unlinks the channel. */}
+                <select className={inputClass} value={channel.kind} onChange={(event) => edit({ kind: event.target.value, placeId: null })}>
                     {availableKinds.map((kind) => (
                         <option key={kind} value={kind}>{CHANNEL_LABELS[kind]}</option>
                     ))}
                 </select>
             </Field>
             <Toggle label="Enabled" checked={channel.enabled} onChange={(enabled) => edit({ enabled })} />
-            <p className="text-xs text-zinc-500">Channels are saved but not live yet. The Chat button on the orchestrator always works.</p>
+            {isBotChannelKind(channel.kind)
+                ? <ChannelLink key={channel.kind} kind={channel.kind} channel={channel} factoryId={factory.id} onLinked={onChannelLinked} onUnlink={onUnlinkChannel} />
+                : <p className="text-xs text-zinc-500">The builder&apos;s chat. The Chat button on the orchestrator always works.</p>}
             <DeleteButton label="Delete channel" onClick={() => onRemove("channels", channel.id)} />
         </>
+    );
+}
+
+const LINK_CHECK_MS = 3000;
+
+// A bot channel answers in the one place someone sent its code from.
+function ChannelLink({
+    kind,
+    channel,
+    factoryId,
+    onLinked,
+    onUnlink,
+}: {
+    kind: BotChannelKind;
+    channel: ChannelData;
+    factoryId: string;
+    onLinked: (channelId: string, placeId: string) => void;
+    onUnlink: (channelId: string) => void;
+}) {
+    const [linkCode, setLinkCode] = useState<ChannelLinkCode | null>(null);
+    const [error, setError] = useState("");
+    const place = BOT_CHANNEL_PLACES[kind];
+    const steps = CHANNEL_LINK_STEPS[kind];
+    const isWaiting = linkCode !== null && channel.placeId === null;
+
+    // Checks until the bot gets the code, or the code expires.
+    useEffect(() => {
+        if (!linkCode || !isWaiting) {
+            return;
+        }
+        const interval = setInterval(async () => {
+            if (Date.now() > linkCode.expiresAt) {
+                setLinkCode(null);
+                setError("The code expired. Get a new one.");
+                return;
+            }
+            const placeId = await channelPlace(factoryId, channel.id);
+            if (placeId) {
+                setLinkCode(null);
+                onLinked(channel.id, placeId);
+            }
+        }, LINK_CHECK_MS);
+        return () => clearInterval(interval);
+        // onLinked only sets the builder's state, so a new copy of it each render changes nothing.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linkCode, isWaiting, factoryId, channel.id]);
+
+    async function getCode() {
+        setError("");
+        try {
+            setLinkCode(await startChannelLink(factoryId, channel.id));
+        } catch {
+            setError("Couldn't get a code. Try again in a moment.");
+        }
+    }
+
+    if (channel.placeId) {
+        return (
+            <ReadOnly label="Linked">
+                <span className="text-xs text-zinc-300">
+                    Answers in the {place} <code className="text-zinc-400">{channel.placeId}</code>.
+                </span>
+                <div>
+                    <button
+                        type="button"
+                        onClick={() => onUnlink(channel.id)}
+                        className="rounded-md border border-zinc-800 px-2.5 py-1 text-xs text-zinc-400 hover:border-red-900 hover:text-red-300"
+                    >
+                        Unlink
+                    </button>
+                </div>
+            </ReadOnly>
+        );
+    }
+    if (!linkCode) {
+        return (
+            <ReadOnly label="Linked">
+                <span className="text-xs text-zinc-500">Not yet. Link a {place} so people there can message this factory.</span>
+                <div>
+                    <button
+                        type="button"
+                        onClick={() => void getCode()}
+                        className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-500"
+                    >
+                        Get a link code
+                    </button>
+                </div>
+                {error && <span className="text-xs text-amber-400">{error}</span>}
+            </ReadOnly>
+        );
+    }
+    return (
+        <ReadOnly label="Linked">
+            <ol className="flex list-decimal flex-col gap-2 pl-4 text-xs text-zinc-300">
+                {linkCode.installUrl && (
+                    <li>
+                        <a href={linkCode.installUrl} target="_blank" rel="noreferrer" className="underline hover:text-zinc-100">{steps.install}</a>
+                    </li>
+                )}
+                <li className="flex flex-col gap-1">
+                    {steps.send}
+                    <code className="w-fit rounded bg-zinc-900 px-1.5 py-0.5 text-zinc-100 select-all">{linkCode.code}</code>
+                </li>
+            </ol>
+            <span className="flex items-center gap-2 text-xs text-zinc-500">
+                <Spinner />
+                Waiting for the code. It works once, for an hour.
+            </span>
+        </ReadOnly>
     );
 }
 

@@ -23,7 +23,7 @@ Later: compile a factory's config into a standalone eve project for export or de
 ## Limitations & decisions
 - **Build-time vs runtime:** tool code, subagent directories, and channels are fixed at build time. Users configure and compose; they don't ship code into the runtime.
 - **Subagents:** use a fixed number of generic slots (`agent/subagents/subagent_N/`) whose files are all dynamic. Slot count and nesting depth are capped. A deeper or larger setup can call another factory as a remote agent.
-- **Channels:** every channel is installed; a factory's enabled flag gates incoming messages in channel auth/hooks. v1 uses Foundry-owned bots (e.g., one Slack app across many workspaces, with a bot token per `teamId`). Bring-your-own bots later need custom channels with per-factory routes.
+- **Channels:** every channel is installed; a factory's enabled flag gates incoming messages in channel auth/hooks. v1 uses Foundry-owned bots (e.g., one Slack app across many workspaces, with a bot token per `teamId`), so a place on a platform (a Slack workspace, a Discord server or DM, a Teams organization, a Telegram chat) answers as at most one factory. See [Bot channels](#bot-channels). Bring-your-own bots later need custom channels with per-factory routes.
 - **User MCPs:** supported. Credentials are read for each call, never put in memos, prompts, or the sandbox. Block private/metadata IPs and require https. Treat MCP tools as untrusted and use approvals for writes.
 - **No network in the sandbox:** every session's Vercel Sandbox is `deny-all`, on localhost too, because the model writes the code that runs there. Data gets in only as files our tools write. Network access goes through connections and tools, which run in the agent runtime.
 - **Long results:** like pi, the model sees at most 2000 lines or 50KB of a tool result. See [Long results](#long-results).
@@ -51,7 +51,17 @@ Later: compile a factory's config into a standalone eve project for export or de
   - **Channels** (Slack, Discord, Teams, Telegram) stay out of the catalog; they come from eve.
   - The page starts loading the catalog without waiting on it, so the picker is usually ready when it opens.
   - Adding a connector creates a connection with the server's URL; OAuth connectors are then signed in from the inspector. API-key connectors (servers whose manifest reads a token from a header) are disabled until header credentials are built. Icons go through `/connector-icons/[hash]`: Connect's from the snapshot, ClawHub's proxied because ClawHub serves them same-origin only. Custom URLs still work.
-- **Saved but not live:** channels (the orchestrator's Chat button always works) and schedules.
+- **Saved but not live:** schedules.
+
+### Bot channels
+Slack, Discord, Teams, and Telegram each run on one Foundry bot, through eve's channel for the platform (`agent/channels/`). Vercel Connect holds each bot's credentials.
+
+- **Linking:** the channel's inspector asks for a one-time code (`foundry-` and 10 characters, good for an hour). Someone sends it to the bot from the place the channel should answer, and the bot saves that place's id on the channel (`Channel.placeId`). The builder checks every few seconds until it's linked.
+- **Places:** a Slack workspace (`installationTeamId`), a Discord server (`guildId`, or `dm:<channelId>` in a DM), a Teams organization (`tenantId`), or a Telegram chat (`chat.id`). `@@unique([kind, placeId])` keeps a place on one factory. A place linked to another factory stays theirs until they unlink it. A channel moved to another platform starts unlinked.
+- **Routing:** each channel's message hook hands the message to `agent/lib/channel-routing.ts`. A code links its place. A linked place's message runs its factory with `factoryId` pinned in the sender's auth, as the eve channel does, unless the channel is off. An unlinked place gets a note on how to link it. Slack edits only route, without linking or notes.
+- **What each bot answers:** Slack mentions and DMs; Discord's `/ask` command (eve's Gateway relay for DMs and mentions isn't set up); Teams personal chats and mentions; Telegram private chats, and commands, mentions, and replies in groups.
+- **Approvals:** button answers keep each platform's default identity. They resume a session that already has its factory.
+- **Relinking:** old threads in a place keep their sessions and the factory they started with. A message routed to a different factory than its session's doesn't run the old one (`factoryIdOf` in `agent/lib/factory.ts`).
 - **Not built yet:** API-key/header auth for MCPs, and rendering of approvals/questions in the chat.
 
 ### Accounts
@@ -242,6 +252,8 @@ erDiagram
         string kind "web, slack, discord, teams, telegram; unique per factory"
         boolean enabled
         float y
+        string placeId "where a bot channel answers; unique per kind"
+        string linkCode "one-time, until linkCodeExpiresAt"
     }
     SCHEDULE {
         string id PK
@@ -280,7 +292,7 @@ erDiagram
 - **Positions:** only `y` is stored. The lane fixes `x`, and the orchestrator is always at the origin.
 - **Saving:** each entity saves on its own through an upsert server action (`saveAgent`, `saveSkill`, …, `deleteItem`), 600ms after its last edit. The builder generates IDs, so new items show up instantly. Next.js runs a client's actions in order, so a create always lands before an attach. An agent's save replaces its attachments with only this factory's items.
 - **Library scope:** items belong to one factory.
-- **Channel settings** (e.g. a Slack `teamId`) get a column when the first non-web channel goes live.
+- **Channel links:** `placeId` is where a bot channel answers. `linkCode` and `linkCodeExpiresAt` hold the code that links it, cleared once it's used. See [Bot channels](#bot-channels).
 
 ### Tool templates (code)
 `packages/factory/src/prebuilt-tools.ts` holds each template's summary, picker group, default description, and, for a template that calls a model, the AI Gateway model type and default model. Each library `Tool` picks a template and can change its name, description, and model in the inspector. The code itself is fixed.
@@ -386,7 +398,7 @@ Each agent's config is read by the files for its slot: the root `agent/` files f
 | `mcps[]` | `tools/factory.ts` | deferred `defineTool` per allowed server tool, named `<connection>__<tool>`, listed once per turn |
 | `services[]` | `tools/factory.ts` | `defineTool` per allowed service tool, named `<connection>__<tool>` |
 | subagent `name`, `description`, `model` | `subagents/subagent_N/agent.ts` | `defineAgent`, or `null` when the slot is empty |
-| `Channel.enabled` (planned) | channel auth/`onMessage` | rejects messages for disabled channels |
+| `Channel.placeId`, `Channel.enabled` | `channels/slack.ts`, `discord.ts`, `teams.ts`, `telegram.ts` | message hooks pin the linked factory, and drop messages for disabled channels |
 | `Schedule` rows (planned) | `defineDynamicSchedules` | sends `task` to the orchestrator |
 
 Session state, which eve keeps:
@@ -441,7 +453,7 @@ Session state, which eve keeps:
 - **Likely next work, roughly by value:**
   1. A model credential, then a real end-to-end chat that includes delegating to a subagent.
   2. Rendering approvals and questions in the chat, and the files tools save in the sandbox.
-  3. Wiring schedules (`defineDynamicSchedules`) and channel gating.
+  3. Wiring schedules (`defineDynamicSchedules`).
   4. Header/API-key MCP credentials, plus DNS-rebinding protection.
   5. Tests for `loadFactoryConfig` and the save actions.
   6. Fixing lint.

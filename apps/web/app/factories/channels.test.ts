@@ -1,0 +1,109 @@
+import { getDb } from "@foundry/factory/db";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { signUpWithCookie } from "../../../../test/accounts";
+import { actAs } from "../../../../test/actions";
+import { resetDatabase } from "../../../../test/database";
+import { channelPlace, startChannelLink, unlinkChannel } from "./channels";
+
+vi.mock("next/headers", async () => (await import("../../../../test/actions")).nextHeaders);
+vi.mock("next/navigation", async () => (await import("../../../../test/actions")).nextNavigation);
+
+// Linking a factory's bot channel from the builder, through the real actions and a real database.
+// agent/lib/channel-routing.test.ts covers the bot's side.
+
+let factoryId: string;
+
+async function createChannel(kind: string, placeId: string | null = null) {
+    return getDb().channel.create({
+        data: {
+            factoryId,
+            kind,
+            placeId,
+        },
+    });
+}
+
+beforeEach(async () => {
+    await resetDatabase();
+    const ada = await signUpWithCookie("ada@example.com");
+    const factory = await getDb().factory.create({
+        data: {
+            name: "Support Desk",
+            ownerId: ada.userId,
+        },
+    });
+    factoryId = factory.id;
+    actAs(ada.cookie);
+});
+
+afterEach(() => {
+    vi.unstubAllEnvs();
+});
+
+describe("startChannelLink", () => {
+    it("saves a new code for the channel", async () => {
+        const channel = await createChannel("slack");
+
+        const linkCode = await startChannelLink(factoryId, channel.id);
+
+        expect(linkCode.code).toMatch(/^foundry-[a-z0-9]{10}$/);
+        expect(linkCode.expiresAt).toBeGreaterThan(Date.now());
+        const saved = await getDb().channel.findUniqueOrThrow({ where: { id: channel.id } });
+        expect(saved.linkCode).toBe(linkCode.code);
+    });
+
+    it("links to the Telegram bot with the code", async () => {
+        vi.stubEnv("TELEGRAM_BOT_USERNAME", "foundry_bot");
+        const channel = await createChannel("telegram");
+
+        const linkCode = await startChannelLink(factoryId, channel.id);
+
+        expect(linkCode.installUrl).toBe(`https://t.me/foundry_bot?start=${linkCode.code}`);
+    });
+
+    it("links to where the deployment says to add its Slack app", async () => {
+        vi.stubEnv("SLACK_INSTALL_URL", "https://slack.com/oauth/v2/authorize?client_id=1");
+        const channel = await createChannel("slack");
+
+        const linkCode = await startChannelLink(factoryId, channel.id);
+
+        expect(linkCode.installUrl).toBe("https://slack.com/oauth/v2/authorize?client_id=1");
+    });
+
+    it("refuses the web chat, which has no bot", async () => {
+        const channel = await createChannel("web");
+
+        const start = startChannelLink(factoryId, channel.id);
+
+        await expect(start).rejects.toThrow();
+        const saved = await getDb().channel.findUniqueOrThrow({ where: { id: channel.id } });
+        expect(saved.linkCode).toBeNull();
+    });
+});
+
+describe("channelPlace", () => {
+    it("reports where the channel answers", async () => {
+        const linked = await createChannel("slack", "T0123");
+        const unlinked = await createChannel("discord");
+
+        const linkedPlace = await channelPlace(factoryId, linked.id);
+        const unlinkedPlace = await channelPlace(factoryId, unlinked.id);
+
+        expect(linkedPlace).toBe("T0123");
+        expect(unlinkedPlace).toBeNull();
+    });
+});
+
+describe("unlinkChannel", () => {
+    it("clears the place and any code", async () => {
+        const channel = await createChannel("slack", "T0123");
+        await startChannelLink(factoryId, channel.id);
+
+        await unlinkChannel(factoryId, channel.id);
+
+        const saved = await getDb().channel.findUniqueOrThrow({ where: { id: channel.id } });
+        expect(saved.placeId).toBeNull();
+        expect(saved.linkCode).toBeNull();
+        expect(saved.linkCodeExpiresAt).toBeNull();
+    });
+});

@@ -76,7 +76,16 @@ function withDescription<T extends ToolDefinition<any, any>>(tool: T, descriptio
 
 function factoryIdOf(ctx: DynamicModelContext) {
     const factoryId = ctx.session.auth.initiator?.attributes.factoryId;
-    return typeof factoryId === "string" ? factoryId : null;
+    if (typeof factoryId !== "string") {
+        return null;
+    }
+    // A place can be linked to another factory while its old threads keep their sessions. A message
+    // routed to the new factory mustn't run the old one.
+    const turnFactoryId = ctx.session.auth.current?.attributes.factoryId;
+    if (typeof turnFactoryId === "string" && turnFactoryId !== factoryId) {
+        return null;
+    }
+    return factoryId;
 }
 
 // Loads the factory once per turn, so builder edits apply from the next turn on.

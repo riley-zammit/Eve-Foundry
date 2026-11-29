@@ -5,7 +5,7 @@ import { signUpWithCookie } from "../../../../test/accounts";
 import { actAs, rowsOf } from "../../../../test/actions";
 import { resetDatabase } from "../../../../test/database";
 import { seedFactory } from "../../../../test/seed";
-import { deleteItem, saveAgent, saveConnection } from "./actions";
+import { deleteItem, saveAgent, saveChannel, saveConnection } from "./actions";
 
 vi.mock("next/headers", async () => (await import("../../../../test/actions")).nextHeaders);
 vi.mock("next/navigation", async () => (await import("../../../../test/actions")).nextNavigation);
@@ -174,6 +174,56 @@ describe("saveConnection", () => {
 
         const credential = await getDb().connectionCredential.findUnique({ where: { connectionId } });
         expect(credential?.serverUrl).toBe(CONNECTION_URL);
+    });
+});
+
+describe("saveChannel", () => {
+    async function createLinkedChannel() {
+        return getDb().channel.create({
+            data: {
+                factoryId: factoryA.id,
+                kind: "slack",
+                placeId: "T0123",
+                linkCode: "foundry-abcdefghjk",
+                linkCodeExpiresAt: new Date(Date.now() + 60_000),
+            },
+        });
+    }
+
+    it("unlinks a channel moved to another platform", async () => {
+        const channel = await createLinkedChannel();
+        actAs(ada.cookie);
+
+        await saveChannel(factoryA.id, {
+            id: channel.id,
+            kind: "discord",
+            enabled: true,
+            y: 0,
+            placeId: null,
+        });
+
+        const saved = await getDb().channel.findUniqueOrThrow({ where: { id: channel.id } });
+        expect(saved.kind).toBe("discord");
+        expect(saved.placeId).toBeNull();
+        expect(saved.linkCode).toBeNull();
+    });
+
+    it("keeps the link through other edits, whatever the builder sends", async () => {
+        const channel = await createLinkedChannel();
+        actAs(ada.cookie);
+
+        await saveChannel(factoryA.id, {
+            id: channel.id,
+            kind: "slack",
+            enabled: false,
+            y: 40,
+            placeId: "T9999",
+        });
+
+        const saved = await getDb().channel.findUniqueOrThrow({ where: { id: channel.id } });
+        expect(saved.enabled).toBe(false);
+        expect(saved.placeId).toBe("T0123");
+        expect(saved.linkCode).toBe("foundry-abcdefghjk");
     });
 });
 
