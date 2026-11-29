@@ -73,7 +73,7 @@ test("signing in lists the server's tools, and the agent calls the one attached"
     const inspector = connectionInspectorOf(page);
 
     await page.getByRole("button", { name: "New Connections", exact: true }).click();
-    await page.getByRole("dialog", { name: "Add a connection" }).getByRole("button", { name: "Custom URL" }).click();
+    await page.getByRole("dialog", { name: "Add a connection or plugin" }).getByRole("button", { name: "Custom URL" }).click();
     const editor = page.getByRole("dialog", { name: /^Edit connection/ });
     await editor.getByLabel("Name").fill("crm");
     await editor.getByLabel("URL").fill(MCP_URL);

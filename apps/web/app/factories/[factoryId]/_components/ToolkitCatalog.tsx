@@ -1,0 +1,217 @@
+"use client";
+
+import { Suspense, use, useEffect, useState } from "react";
+import type { Catalog, CatalogEntry } from "../../catalog";
+import type { CatalogAuth, CatalogConnector } from "../../connector-catalog";
+import type { CatalogPlugin } from "../../plugin-catalog";
+
+const AUTH_LABELS: Record<CatalogAuth, { label: string; className: string; note: string }> = {
+    oauth: {
+        label: "Sign-in",
+        className: "border-amber-800 text-amber-300",
+        note: "Sign in from the inspector after connecting.",
+    },
+    "api-key": {
+        label: "API key",
+        className: "border-red-900 text-red-300",
+        note: "API keys aren't supported yet.",
+    },
+    none: {
+        label: "Public",
+        className: "border-emerald-900 text-emerald-300",
+        note: "Works without signing in.",
+    },
+};
+
+type DialogProps = {
+    // The factory's connections, as service ids and MCP URLs.
+    addedConnections: string[];
+    // Catalog ids of the plugins already in the factory.
+    addedPlugins: string[];
+    onConnect: (connector: CatalogConnector) => void;
+    // Resolves to an error to show on the plugin's card, or null once it's added.
+    onAddPlugin: (plugin: CatalogPlugin) => Promise<string | null>;
+    onAddCustom: () => void;
+    onClose: () => void;
+};
+
+// Browse services to connect and plugins to add, in one list, or add any MCP server by its URL.
+// A plugin copies its skills; the scripts and commands next to them stay behind. The page starts
+// loading the catalog, so it's usually ready before the dialog opens.
+export function ToolkitCatalog({ catalog, ...props }: DialogProps & { catalog: Promise<Catalog> }) {
+    return (
+        <Suspense fallback={<CatalogDialog entries={null} error={null} {...props} />}>
+            <CatalogDialogWithEntries catalog={catalog} {...props} />
+        </Suspense>
+    );
+}
+
+function CatalogDialogWithEntries({ catalog, ...props }: DialogProps & { catalog: Promise<Catalog> }) {
+    const { entries, error } = use(catalog);
+    return <CatalogDialog entries={entries} error={error} {...props} />;
+}
+
+// `entries` is null while the catalog loads.
+function CatalogDialog({
+    entries,
+    error,
+    addedConnections,
+    addedPlugins,
+    onConnect,
+    onAddPlugin,
+    onAddCustom,
+    onClose,
+}: DialogProps & { entries: CatalogEntry[] | null; error: string | null }) {
+    const [query, setQuery] = useState("");
+    const [category, setCategory] = useState("all");
+    const [addingId, setAddingId] = useState<string | null>(null);
+    const [addErrors, setAddErrors] = useState<Record<string, string>>({});
+
+    useEffect(() => {
+        function onKeyDown(event: KeyboardEvent) {
+            if (event.key === "Escape") {
+                onClose();
+            }
+        }
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [onClose]);
+
+    // Reading a plugin takes a few seconds, so one is added at a time.
+    async function addPlugin(entry: CatalogEntry, plugin: CatalogPlugin) {
+        setAddingId(entry.id);
+        const addError = await onAddPlugin(plugin);
+        setAddingId(null);
+        setAddErrors((current) => ({
+            ...current,
+            [entry.id]: addError ?? "",
+        }));
+    }
+
+    const allEntries = entries ?? [];
+    const categorySet = new Set(allEntries.map((entry) => entry.category));
+    const categories = [...categorySet].toSorted();
+    const needle = query.trim().toLowerCase();
+    const inCategory = allEntries.filter((entry) => category === "all" || entry.category === category);
+    const visible = inCategory.filter((entry) => {
+        const haystack = `${entry.title} ${entry.summary} ${entry.plugin?.author ?? ""}`.toLowerCase();
+        return haystack.includes(needle);
+    });
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6" onClick={onClose}>
+            <div
+                role="dialog"
+                aria-label="Add a connection or plugin"
+                className="flex h-[80vh] w-full max-w-4xl flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4"
+                onClick={(event) => event.stopPropagation()}
+            >
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <h2 className="text-sm font-semibold text-zinc-100">Add a connection or plugin</h2>
+                        <p className="text-xs text-zinc-500">
+                            Connect a service so agents can use its tools, or add a plugin to copy its skills. Scripts, commands, and hooks in a plugin stay behind.
+                        </p>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                        <button type="button" onClick={onAddCustom} className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:border-zinc-500">
+                            Custom URL
+                        </button>
+                        <button type="button" onClick={onClose} aria-label="Close" className="rounded-md px-2 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
+                            ×
+                        </button>
+                    </div>
+                </div>
+                <div className="flex gap-2">
+                    <input
+                        autoFocus
+                        className="flex-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-zinc-600"
+                        value={query}
+                        placeholder="Search services and plugins"
+                        onChange={(event) => setQuery(event.target.value)}
+                    />
+                    <select
+                        className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100"
+                        value={category}
+                        onChange={(event) => setCategory(event.target.value)}
+                    >
+                        <option value="all">All categories</option>
+                        {categories.map((name) => (
+                            <option key={name} value={name}>{name}</option>
+                        ))}
+                    </select>
+                </div>
+                {entries === null && <p className="text-xs text-zinc-500">Loading the catalog…</p>}
+                {error && <p className="text-xs text-amber-400">{error}</p>}
+                {entries !== null && visible.length === 0 && <p className="text-xs text-zinc-500">Nothing matches.</p>}
+                <div className="grid min-h-0 grid-cols-1 content-start gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                    {visible.map((entry) => {
+                        const { connector, plugin } = entry;
+                        const auth = connector ? AUTH_LABELS[connector.auth] : null;
+                        const isConnected = connector !== null && addedConnections.includes(connector.service ?? connector.url);
+                        const isPluginAdded = plugin !== null && addedPlugins.includes(plugin.id);
+                        const isAdding = addingId === entry.id;
+                        const addError = addErrors[entry.id];
+                        // With a connector on the same card, adding the plugin is the second choice.
+                        const pluginButtonClassName = connector
+                            ? "rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 disabled:text-zinc-600"
+                            : "rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500";
+                        return (
+                            <div key={entry.id} className="flex flex-col gap-2 rounded-md border border-zinc-800 p-3">
+                                <div className="flex items-center gap-2">
+                                    {entry.icon ? (
+                                        // Some SVG icons follow the color scheme; `scheme-dark` matches this dark dialog.
+                                        // eslint-disable-next-line @next/next/no-img-element -- remote catalog icons
+                                        <img src={entry.icon} alt="" loading="lazy" className="h-6 w-6 shrink-0 rounded scheme-dark" />
+                                    ) : (
+                                        <span className="h-6 w-6 shrink-0 rounded bg-zinc-800" />
+                                    )}
+                                    <span className="truncate text-sm font-medium text-zinc-100">{entry.title}</span>
+                                    {auth && (
+                                        <span title={auth.note} className={`ml-auto shrink-0 rounded-full border px-1.5 text-[10px] ${auth.className}`}>{auth.label}</span>
+                                    )}
+                                    {!auth && plugin?.author && (
+                                        <span className="ml-auto max-w-[45%] shrink-0 truncate rounded-full border border-zinc-700 px-1.5 text-[10px] text-zinc-400">{plugin.author}</span>
+                                    )}
+                                </div>
+                                <p className="line-clamp-2 text-xs text-zinc-400">{entry.summary}</p>
+                                {addError && <p className="text-xs text-amber-400">{addError}</p>}
+                                <div className="mt-auto flex items-center gap-1.5">
+                                    {entry.detailsUrl && (
+                                        <a href={entry.detailsUrl} target="_blank" rel="noreferrer" className="text-[11px] text-zinc-500 underline hover:text-zinc-300">
+                                            Details
+                                        </a>
+                                    )}
+                                    <div className="ml-auto flex gap-1.5">
+                                        {plugin && (
+                                            <button
+                                                type="button"
+                                                disabled={addingId !== null}
+                                                onClick={() => void addPlugin(entry, plugin)}
+                                                title={isPluginAdded ? "Add again to pick up its latest skills." : "Copies the plugin's skills."}
+                                                className={pluginButtonClassName}
+                                            >
+                                                {isAdding ? "Adding…" : isPluginAdded ? "Update plugin" : "Add plugin"}
+                                            </button>
+                                        )}
+                                        {connector && auth && (
+                                            <button
+                                                type="button"
+                                                disabled={isConnected || connector.auth === "api-key"}
+                                                onClick={() => onConnect(connector)}
+                                                title={auth.note}
+                                                className="rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500"
+                                            >
+                                                {isConnected ? "Connected" : "Connect"}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>
+    );
+}

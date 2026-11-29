@@ -27,9 +27,8 @@ export function Library({
     selection,
     onSelect,
     onAddSkill,
-    onAddPlugin,
+    onOpenCatalog,
     onAddTool,
-    onAddConnection,
     onAddSubagent,
     onAddChannel,
     onAddSchedule,
@@ -41,9 +40,9 @@ export function Library({
     selection: Selection;
     onSelect: (selection: Selection) => void;
     onAddSkill: () => void;
-    onAddPlugin: () => void;
+    // Plugins and connections are added from one catalog.
+    onOpenCatalog: () => void;
     onAddTool: () => void;
-    onAddConnection: () => void;
     onAddSubagent: () => void;
     onAddChannel: () => void;
     onAddSchedule: () => void;
@@ -303,7 +302,7 @@ export function Library({
                 onToggle={() => setOpen("plugins", !isOpen("plugins"))}
                 onAdd={() => {
                     setOpen("plugins", true);
-                    onAddPlugin();
+                    onOpenCatalog();
                 }}
                 onAddFolder={() => addFolder("plugins")}
             >
@@ -330,7 +329,7 @@ export function Library({
                 onToggle={() => setOpen("connections", !isOpen("connections"))}
                 onAdd={() => {
                     setOpen("connections", true);
-                    onAddConnection();
+                    onOpenCatalog();
                 }}
                 onAddFolder={() => addFolder("connections")}
             >

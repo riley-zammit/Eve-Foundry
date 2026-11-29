@@ -46,11 +46,11 @@ import {
 import { unlinkChannel } from "../../channels";
 import { listMcpTools, signOutOfConnection, type McpToolList } from "../../connect";
 import type { GatewayModel } from "../../models";
-import type { Catalog, CatalogConnector } from "../../connector-catalog";
-import type { CatalogPlugin, PluginCatalog as PluginCatalogData } from "../../plugin-catalog";
+import type { Catalog } from "../../catalog";
+import type { CatalogConnector } from "../../connector-catalog";
+import type { CatalogPlugin } from "../../plugin-catalog";
 import { agentTraces, canvasActivity } from "./activity";
 import { AgentCard, type AgentNode } from "./AgentCard";
-import { ConnectorCatalog } from "./ConnectorCatalog";
 import {
     ATTACH_FIELD,
     attachedItems,
@@ -68,9 +68,9 @@ import { FactoryChat } from "./FactoryChat";
 import { FanoutCard, type FanoutNode } from "./FanoutCard";
 import { Inspector, type EditEntity } from "./Inspector";
 import { Library } from "./Library";
-import { PluginCatalog } from "./PluginCatalog";
 import { DEFAULT_TIME, describeCron, toCron } from "./schedule";
 import { ToolCatalog } from "./ToolCatalog";
+import { ToolkitCatalog } from "./ToolkitCatalog";
 import { TriggerCard, type TriggerNode } from "./TriggerCard";
 import { useStoredState } from "./useStoredState";
 
@@ -101,19 +101,16 @@ export function FactoryBuilder({
     initialFactory,
     models,
     catalog,
-    pluginCatalog,
 }: {
     initialFactory: FactoryData;
     models: GatewayModel[];
     catalog: Promise<Catalog>;
-    pluginCatalog: Promise<PluginCatalogData>;
 }) {
     const [factory, setFactory] = useState(initialFactory);
     const [selection, setSelection] = useState<Selection>(null);
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isCatalogOpen, setIsCatalogOpen] = useState(false);
     const [isToolCatalogOpen, setIsToolCatalogOpen] = useState(false);
-    const [isPluginCatalogOpen, setIsPluginCatalogOpen] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
     const [panelWidth, setPanelWidth] = useStoredState("foundry:panel-width", PANEL_DEFAULT_WIDTH);
     const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
@@ -472,7 +469,7 @@ export function FactoryBuilder({
                 installedPlugins: [...others, plugin],
             };
         });
-        setIsPluginCatalogOpen(false);
+        setIsCatalogOpen(false);
         select({
             collection: "plugins",
             id: plugin.id,
@@ -857,9 +854,8 @@ export function FactoryBuilder({
                     selection={selection}
                     onSelect={select}
                     onAddSkill={addSkill}
-                    onAddPlugin={() => setIsPluginCatalogOpen(true)}
+                    onOpenCatalog={() => setIsCatalogOpen(true)}
                     onAddTool={() => setIsToolCatalogOpen(true)}
-                    onAddConnection={() => setIsCatalogOpen(true)}
                     onAddSubagent={addSubagent}
                     onAddChannel={addChannel}
                     onAddSchedule={addSchedule}
@@ -937,20 +933,14 @@ export function FactoryBuilder({
                 </div>
             </div>
             {isCatalogOpen && (
-                <ConnectorCatalog
+                <ToolkitCatalog
                     catalog={catalog}
-                    added={factory.connections.map((connection) => connection.service ?? connection.url)}
-                    onAdd={addConnection}
+                    addedConnections={factory.connections.map((connection) => connection.service ?? connection.url)}
+                    addedPlugins={factory.installedPlugins.map((plugin) => plugin.sourceId)}
+                    onConnect={addConnection}
+                    onAddPlugin={addCatalogPlugin}
                     onAddCustom={() => addConnection()}
                     onClose={() => setIsCatalogOpen(false)}
-                />
-            )}
-            {isPluginCatalogOpen && (
-                <PluginCatalog
-                    catalog={pluginCatalog}
-                    added={factory.installedPlugins.map((plugin) => plugin.sourceId)}
-                    onAdd={addCatalogPlugin}
-                    onClose={() => setIsPluginCatalogOpen(false)}
                 />
             )}
             {isToolCatalogOpen && (

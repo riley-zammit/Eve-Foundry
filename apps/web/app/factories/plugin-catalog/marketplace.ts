@@ -152,8 +152,9 @@ export function withoutDuplicatePlugins(plugins: CatalogPlugin[]) {
     return kept;
 }
 
-// "@openclaw/posthog", "PostHog", and "posthog.com" all become "posthog".
-function nameKey(name: string) {
+// "@openclaw/posthog", "PostHog", and "posthog.com" all become "posthog". The connector catalog
+// matches services with it too.
+export function nameKey(name: string) {
     const lower = name.toLowerCase();
     const withoutScope = lower.replace(/^@[^/]+\//, "");
     const withoutDomain = withoutScope.replace(/\.(com|ai|io|so|app|dev)\b/g, "");

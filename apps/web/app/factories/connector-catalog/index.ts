@@ -1,4 +1,5 @@
 import type { ServiceId } from "@foundry/factory";
+import { nameKey } from "../plugin-catalog/marketplace";
 import { loadClawHubConnectors } from "./clawhub";
 import { serviceConnectors } from "./services";
 import { connectConnectors } from "./vercel-connect";
@@ -65,11 +66,4 @@ function withoutDuplicates(preferred: CatalogConnector[], others: CatalogConnect
 // Foundry's services have no URL, so they only match by name.
 function hostOf(url: string) {
     return url ? new URL(url).host : null;
-}
-
-// "monday.com" and "Monday" both become "monday".
-function nameKey(name: string) {
-    const lower = name.toLowerCase();
-    const withoutDomain = lower.replace(/\.(com|ai|io|so|app|dev)\b/g, "");
-    return withoutDomain.replace(/[^a-z0-9]/g, "");
 }

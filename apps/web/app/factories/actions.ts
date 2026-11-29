@@ -388,7 +388,12 @@ export async function addPlugin(factoryId: string, catalogId: string): Promise<A
     } catch (error) {
         return { error: error instanceof Error ? error.message : "Couldn't read this plugin." };
     }
-    if (contents.skills.length === 0 && contents.servers.length === 0) {
+    // A server that needs an API key can't connect yet, so a plugin with only those does nothing.
+    const canConnect = contents.servers.some((server) => !server.needsApiKey);
+    if (contents.skills.length === 0 && !canConnect) {
+        if (contents.servers.length > 0) {
+            return { error: `${listing.title} needs an API key, which Foundry can't send yet.` };
+        }
         const leftOut = contents.leftOut.length > 0 ? ` It only has ${contents.leftOut.join(", ")}.` : "";
         return { error: `${listing.title} has nothing Foundry can use yet.${leftOut}` };
     }
