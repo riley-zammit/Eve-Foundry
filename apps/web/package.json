@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "npm run migrate:production && next build",
+    "migrate:production": "if [ \"$VERCEL_ENV\" = production ]; then npm --prefix ../../packages/factory run migrate:deploy; fi",
     "start": "next start",
     "lint": "eslint",
     "sync:connect": "jiti scripts/sync-connect-catalog.ts"
