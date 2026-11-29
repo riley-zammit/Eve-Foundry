@@ -335,27 +335,12 @@ function gatesFromRows(rows: { toolKey: string; run: string; result: string; cri
 // The model a reviewed tool runs, found by the name the agent called. A workflow can't close over
 // a tool's settings, so its step reads them here.
 export async function loadToolModel(factoryId: string, toolName: string) {
-    const tool = await findLibraryTool(factoryId, toolName);
-    return tool.model;
-}
-
-// The model and gate for a workflow tool that reads its own settings, such as delegate.
-export async function loadToolSettings(factoryId: string, toolName: string) {
-    const tool = await findLibraryTool(factoryId, toolName);
-    const gate = await loadToolGate(factoryId, tool.id);
-    return {
-        model: tool.model,
-        gate,
-    };
-}
-
-async function findLibraryTool(factoryId: string, toolName: string) {
     const tool = await getDb().tool.findUnique({ where: { factoryId_name: { factoryId, name: toolName } } });
     const [resolved] = tool ? resolveTool(tool) : [];
     if (!resolved) {
         throw new Error(`${toolName} isn't in this factory's library.`);
     }
-    return resolved;
+    return resolved.model;
 }
 
 // What the runtime reads each turn: every agent in the factory with its attachments resolved.

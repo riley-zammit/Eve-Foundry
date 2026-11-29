@@ -1,7 +1,8 @@
 // Plugins bundle tools with the skills that teach an agent to use them: sandbox CLIs we wrap in one
-// scoped tool each, or typed tools a package already provides (eve's browser tools). The sandbox
-// has no network access, so nothing a CLI runs can reach the internet. The browser is the one
-// exception: it runs in a separate sandbox with internet access (agent/lib/browser-tools.ts).
+// scoped tool each, or typed tools that run as written (web search and fetch, eve's browser tools).
+// The sandbox has no network access, so nothing a CLI runs can reach the internet. Web search and
+// fetch run outside it, and the browser runs in a separate sandbox with internet access
+// (agent/lib/browser-tools.ts).
 // Like prebuilt tools, they live in code: agents store the plugin ids they use, and attaching a
 // plugin attaches everything in it. The sandbox template installs everything they need.
 
@@ -15,8 +16,8 @@ export type PluginCli = {
     aptPackages: string[];
 };
 
-// A typed tool from a package, run as the package defines it. The agent maps the name to its
-// definition (agent/lib/browser-tools.ts).
+// A typed tool, run as its code defines it. The agent maps the name to its definition
+// (agent/lib/factory.ts).
 export type PluginTool = {
     // The tool name the model calls. Unique across all plugins and prebuilt tools.
     name: string;
@@ -197,6 +198,23 @@ const browserTools = BROWSER_TOOLS.map(([tool, summary]) => ({
 const BROWSER_WARNING = "Browser has full internet access. Anything the agent types into it, URLs included, can reach a website, and pages can try to trick the agent into doing that. It runs in its own sandbox and never sees connections or files, but the agent can still copy what it read from them into a page. Only add it to agents that need it, and gate the tools that act, like click and fill.";
 
 const PLUGIN_CATALOG = {
+    web_search: {
+        title: "Web Search",
+        description: "Search the web and read pages",
+        clis: [],
+        tools: [
+            {
+                name: "web_search",
+                summary: "Search the web",
+            },
+            {
+                name: "web_fetch",
+                summary: "Read a web page",
+            },
+        ],
+        skills: [],
+        env: [],
+    },
     image_editing: {
         title: "Image editing",
         description: "Resize, crop, convert, and annotate images with ImageMagick",
@@ -264,6 +282,10 @@ export const PLUGINS: Record<PluginId, Plugin> = PLUGIN_CATALOG;
 export function isPluginId(value: string): value is PluginId {
     return Object.hasOwn(PLUGINS, value);
 }
+
+// A new factory's orchestrator starts with these. Tools that cost money per call, like image and
+// video, wait for someone to add them.
+export const STARTER_PLUGINS: PluginId[] = ["web_search"];
 
 export const CLI_DEFAULT_TIMEOUT_SECONDS = 120;
 export const CLI_MAX_TIMEOUT_SECONDS = 600;

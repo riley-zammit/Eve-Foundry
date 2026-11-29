@@ -11,8 +11,8 @@ One shared, multi-tenant eve deployment serves every factory. Factories are data
 | Skills | dynamic `defineSkill` map | Yes |
 | MCPs | our own deferred tools per server tool, offered through dynamic tools | Yes |
 | Services (Gmail, Calendar, Sheets) | our own tools in the runtime, offered through dynamic tools | Yes (add/sign in only) |
-| Tools (web_fetch, …) | templates shipped in runtime, library rows per factory via dynamic tools | Yes (add/config only) |
-| Plugins (CLI tools + skills) | catalog in code, CLIs baked into the sandbox template | Yes (toggle/config only) |
+| Tools (decide, generate_image, …) | templates shipped in runtime, library rows per factory via dynamic tools | Yes (add/config only) |
+| Plugins (bundled tools + skills) | catalog in code, CLIs baked into the sandbox template | Yes (toggle/config only) |
 | Custom code | `run_code` on every agent: model-written Python or JavaScript in the offline sandbox | No (always on) |
 | Schedules | `defineDynamicSchedules` (experimental) | Yes |
 | Subagents | pre-declared generic slots | Partly |
@@ -32,7 +32,7 @@ Later: compile a factory's config into a standalone eve project for export or de
 - **Shared blast radius:** a bad deploy affects every tenant, and deploys reset memo caches. Per-tenant quotas protect against noisy neighbors and feed token billing.
 - **Prompt cache:** switching models mid-session reduces cache reuse.
 - **Accounts:** people sign up with an email and password, and each factory belongs to the person who made it. No teams or sharing yet. See [Accounts](#accounts).
-- **`web_search` per factory:** eve's `web_search` is a provider tool and can only be static, so it can't be switched on per factory. Ours is a `defineTool` that runs the same AI Gateway Exa search (see [Tool templates](#tool-templates-code)).
+- **`web_search` per agent:** eve's `web_search` is a provider tool and can only be static, so it can't be switched on per agent. The Web Search plugin's is a `defineTool` that runs the same AI Gateway Exa search (see [Plugins](#plugins)).
 - **Browser, the one sandbox with internet:** the opt-in Browser plugin runs Chromium in a second Vercel Sandbox per session with full internet access, apart from the offline one. Nothing crosses from the offline sandbox into it, so websites only see what the model types into the browser tools. Prompt injection can still lead the model to type in data from connections or the conversation, so the plugin carries a warning, the builder asks before adding it, and its tools can be gated. See [Browser](#browser).
 
 ## Implementation (v1)
@@ -41,7 +41,7 @@ Later: compile a factory's config into a standalone eve project for export or de
 - **Hosting:** Next.js hosts the agent (`withEve`, `eveRoot: "../.."`). The builder's chat calls `/eve/v1/*` on the same origin.
 - **Factory selection:** the chat sends an `x-foundry-factory` header. The eve channel's `onMessage` checks that the caller owns the factory (see [Accounts](#accounts)) and copies its ID into the session's auth attributes. Dynamic files read it from `auth.initiator`, so it's pinned for the whole session and inherited by subagent sessions.
 - **Live edits:** the builder autosaves. The agent memoizes the factory per turn, so edits apply from the next message.
-- **Wired up:** model, instructions, skills, library tools from templates (`web_fetch`, `web_search`, `decide`, `generate_image`, `generate_video`, `delegate`), plugins (see [Sandboxes](#sandboxes)), MCP connections (https only, no localhost or IP literals; see [MCP tools](#mcp-tools)), service connections (see [Services](#services)), and 3 subagent slots, one level deep. `defaultTools` is off, so a factory only gets the tools attached to it.
+- **Wired up:** model, instructions, skills, library tools from templates (`decide`, `generate_image`, `generate_video`), plugins (see [Sandboxes](#sandboxes)), MCP connections (https only, no localhost or IP literals; see [MCP tools](#mcp-tools)), service connections (see [Services](#services)), and 3 subagent slots, one level deep. `defaultTools` is off, so a factory only gets the tools attached to it.
 - **Connector catalog:** the Connections **+** opens one list of services from two sources (`apps/web/app/factories/connector-catalog/`). The picker never says which source a service came from.
   - **Vercel Connect:** its MCP services that someone can sign in to from the builder (about 560). About 520 use Connect's own OAuth client. The rest, like Shop and PagerDuty, are listed by Connect as needing an API key or an OAuth app of our own, but their servers pass Foundry's own sign-in discovery (`canSignInWithoutConnect`). Finding them needs Connect's per-service detail, which needs a Vercel login, so they're a committed snapshot refreshed with `npm run sync:connect` in `apps/web`.
   - **Foundry's services:** Gmail, Google Calendar, and Google Sheets, from `packages/factory/src/services.ts`. They win over a same-named entry from the other sources. See [Services](#services).
@@ -144,7 +144,7 @@ Some products have no MCP server we can sign in to, so Foundry connects to them 
 - **Orchestrator card:** pinned at the canvas origin. It's larger, styled differently from the other cards, and shows its model, the start of its instructions, and its attached items inline. It's also where you open the chat, and it's what the inspector shows when nothing else is selected.
 - **Lanes:** triggers (channels and schedules) sit on the left and feed in; subagents sit on the right and receive delegated work. Cards can move up and down their lane, but they can't be connected to anything other than the orchestrator.
 - **Library:** the left sidebar lists the factory's skills, tools, and connections. Clicking an item opens it in the inspector. Skills get a wide markdown editor; connections get a URL field (credentials come later). Dragging an item onto an agent card attaches it, and the chip's × detaches it. Deleting an item from the library detaches it everywhere.
-- **Tools:** every library tool is a `Tool` row made from a template in the code catalog. The Tools **+** opens a picker of templates, and adding one makes a row named after it (`generate_image`, then `generate_image_2`). A template can be added any number of times, say to run two image models. A new factory starts with `web_search` and `web_fetch` (`STARTER_TOOLS`), attached to the orchestrator; tools that cost money per call wait for someone to add them.
+- **Tools:** every library tool is a `Tool` row made from a template in the code catalog. The Tools **+** opens a picker of templates, and adding one makes a row named after it (`generate_image`, then `generate_image_2`). A template can be added any number of times, say to run two image models. A new factory's orchestrator starts with the Web Search plugin (`STARTER_PLUGINS`); tools that cost money per call wait for someone to add them.
 - **Shared edits:** skills, tools, and connections are references. Editing one changes it for every agent it's attached to, and the inspector lists those agents under **Used by**. A tool used by more than one agent says so above its settings, with a Duplicate link. To give one agent a different model, duplicate the tool. The library item says what it is; the attachment only says which agents use it (plus a connection's tool allow list).
 
 ### Stored: Postgres
@@ -287,13 +287,11 @@ erDiagram
 
 | Template | Backed by | Model | Notes |
 |---|---|---|---|
-| `web_fetch` | eve `web_fetch` | none | |
 | `decide` | our `defineTool` calling `decide` from `eve/ai` | evaluation, default `typesafe-ai/jev` | Typed boolean/choice/score questions about text; returns answers with probabilities. Evaluation models only run in tools like this. They return no text, so the agent model picker leaves them out. |
-| `web_search` | our `defineTool` running AI Gateway's Exa search | none | Gateway search tools only run inside a model call, so a small fixed model (`openai/gpt-5.4-nano`) makes one forced call and the tool returns the raw results: title, URL, date, excerpts. Same Exa settings as eve's own. Filters: `domains`, `category`, `since`. |
 | `generate_image` | our `defineTool` calling `generateImage` | image, default `openai/gpt-image-2` | Text to image, or edits with up to 4 sandbox images as references. Saves to `/workspace/out/` and shows the model each image up to 3 MiB. |
 | `generate_video` | our `defineTool` calling `experimental_generateVideo` | video, default `google/veo-3.1-fast-generate-001` | Text to video, or a sandbox image as the first frame. Up to 15 seconds. Saves to `/workspace/out/` and returns the path; the model can't watch it. Runs inside the model step and waits up to 10 minutes. |
 
-Running code is a plugin, not a tool template; see [Plugins](#plugins).
+Web search and fetch come from the Web Search plugin, not tool templates; see [Plugins](#plugins).
 
 **Generated files** go to the sandbox, so other tools can use them: the image plugin can edit an image, and `generate_video` can animate one. Names carry a time suffix, so a later call never overwrites an earlier one. The person can't see them yet, because the chat renders no files.
 
@@ -343,8 +341,6 @@ classDiagram
     }
     class PrebuiltTool {
         <<enumeration>>
-        web_fetch
-        web_search
         decide
         generate_image
         generate_video
@@ -441,7 +437,7 @@ Session state, which eve keeps:
 - **Base prompt:** the root `agent/instructions.md` is a short Foundry base prompt. Each factory's orchestrator instructions are added on top through `agent/instructions/factory.ts`.
 
 ### State and next steps
-- **Test data:** the database has one test factory, "Support Desk", with a web channel, a schedule, a connection whose localhost URL is filtered out, and `web_fetch` on the orchestrator.
+- **Test data:** the database has one test factory, "Support Desk", with a web channel, a schedule, a connection whose localhost URL is filtered out, and the Web Search plugin on the orchestrator.
 - **Likely next work, roughly by value:**
   1. A model credential, then a real end-to-end chat that includes delegating to a subagent.
   2. Rendering approvals and questions in the chat, and the files tools save in the sandbox.
@@ -462,17 +458,18 @@ Every agent has `run_code` and its `running_code` skill (`packages/factory/src/c
 Like pi, the model sees at most 2000 lines or 50KB of a tool result (`agent/lib/long-results.ts`).
 - **Data** (service, MCP, and browser tools) keeps its start. The full result is saved to `/workspace/.results/<tool>-<callId>.json`, and the cut result names the file and points at `run_code`. If saving fails, the model is told to ask for less.
 - **Command output** (`run_code`, plugin CLIs) keeps its end, where errors land, and is always saved, since the command already ran in the sandbox.
-- **Not covered:** `web_fetch` (eve already caps it), the reviewed (result-approval) workflow versions of library tools, and `delegate`.
+- **Not covered:** `web_search` and `web_fetch` (eve already caps fetches, and search returns 10 short results), and the reviewed (result-approval) workflow versions of library tools.
 
 ### MCP tools
 eve's MCP connections have no hook for a tool's result, so `agent/lib/mcp-tools.ts` replaces them with our own tools. Each turn it lists every visible server's tools (`packages/factory/src/mcp.ts`, a small Streamable HTTP client the builder also uses) and makes one deferred `defineTool` per allowed tool, named `<connection>__<tool>` and gated by `connectionId:tool` like service tools. Deferred tools aren't named in context, so the agent's instructions list its connections and point at `eve__search`. A server that can't list its tools becomes one tool under the connection's name that explains why.
 
 ### Plugins
-A plugin bundles sandbox CLIs with the skills that teach an agent to use them. It's one library item: dragging it onto an agent attaches all of it, and the library row expands to show what's inside.
+A plugin bundles tools, such as sandbox CLIs, with the skills that teach an agent to use them. It's one library item: dragging it onto an agent attaches all of it, and the library row expands to show what's inside.
 
-- **Catalog:** `packages/factory/src/plugins.ts`, in code like tool templates. `Agent.plugins` stores the ids. Today: `image_editing` (ImageMagick), `video_editing` (ffmpeg), and `browser` (see [Browser](#browser)). None needs credentials yet.
+- **Catalog:** `packages/factory/src/plugins.ts`, in code like tool templates. `Agent.plugins` stores the ids. Today: `web_search` (Web Search), `image_editing` (ImageMagick), `video_editing` (ffmpeg), and `browser` (see [Browser](#browser)). None needs credentials yet.
 - **Install:** `agent/sandbox.ts` installs every plugin's apt packages in the snapshot's `prepare`, so sessions start with them. Adding a plugin means a rebuild.
 - **Tools:** each CLI becomes one `defineTool` (`agent/lib/plugin-tools.ts`). It takes `command: string[]`, checks the program against the CLI's allow list, and single-quotes every argument, so there's no shell to escape into. `show` returns output images to the model.
+- **Web Search:** `web_search` (our `defineTool` running AI Gateway's Exa search; a small fixed model, `openai/gpt-5.4-nano`, makes one forced call and the tool returns the raw results: title, URL, date, excerpts; filters `domains`, `category`, `since`) and eve's `web_fetch`. Both run in the agent, outside the sandbox. Like other plugin tools, they can pause before they run but can't review results.
 - **Skills:** added after the factory's own skills, so a plugin skill wins a name clash.
 - **Gates:** keyed by tool name (`ffmpeg`). Only "before it runs" for now; result review needs a top-level workflow tool per CLI.
 - **Inspector:** clicking a plugin lists each tool exactly as the model gets it: description, inputs, allowed programs, packages. One source, `cliToolSpec`, feeds both the tool and the panel.

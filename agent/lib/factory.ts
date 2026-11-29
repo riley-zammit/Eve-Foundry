@@ -7,7 +7,6 @@ import type { ApprovalPolicy } from "eve/tools/approval";
 import webFetch from "eve/tools/web_fetch";
 import { browserToolEntries } from "./browser-tools";
 import { decideTool } from "./decide";
-import { delegateTool } from "./delegate";
 import { reviewedRunApproval, runPolicy } from "./gates";
 import { gmailTools } from "./gmail";
 import { googleApi } from "./google-api";
@@ -17,23 +16,14 @@ import { withLongResults } from "./long-results";
 import { isVisibleMcp, mcpToolEntries } from "./mcp-tools";
 import { generateImageTool, generateVideoTool } from "./media";
 import { cliTool } from "./plugin-tools";
-import { reviewedDecide, reviewedGenerateImage, reviewedGenerateVideo, reviewedWebFetch, reviewedWebSearch } from "./reviewed-tools";
+import { reviewedDecide, reviewedGenerateImage, reviewedGenerateVideo } from "./reviewed-tools";
 import { runCodeTool } from "./run-code";
 import { webSearchTool } from "./web-search";
 
 // Every catalog template needs an entry here, or typecheck fails. `tool` takes the library tool's
 // model for templates that call one. `reviewed` is the workflow version used when a person accepts the
-// result after it runs; its step reads the model itself. A template that is only a workflow
-// (`workflow`) reads its model and result review itself.
+// result after it runs; its step reads the model itself.
 const PREBUILT_TOOL_DEFS = {
-    web_fetch: {
-        tool: () => webFetch,
-        reviewed: reviewedWebFetch,
-    },
-    web_search: {
-        tool: () => webSearchTool,
-        reviewed: reviewedWebSearch,
-    },
     decide: {
         tool: (model: string | null) => decideTool(model),
         reviewed: reviewedDecide,
@@ -46,10 +36,13 @@ const PREBUILT_TOOL_DEFS = {
         tool: (model: string | null) => generateVideoTool(model),
         reviewed: reviewedGenerateVideo,
     },
-    delegate: {
-        workflow: delegateTool,
-    },
 } satisfies Record<PrebuiltTool, unknown>;
+
+// The Web Search plugin's tools, under the names its catalog entry lists.
+const WEB_SEARCH_TOOLS = {
+    web_search: webSearchTool,
+    web_fetch: webFetch,
+};
 
 // Every service needs an entry here too. Each one's tools call its API with the connection's sign-in.
 const SERVICE_TOOL_DEFS = {
@@ -197,17 +190,7 @@ export function factoryTools(slot: number) {
         // A library tool runs its template's code under its own name, description, model, and gate.
         const libraryEntries = agent.tools.map(({ id, name, template, description, model }) => {
             const gate = gateFor(agent.toolGates, id);
-            const defs = PREBUILT_TOOL_DEFS[template];
-            if ("workflow" in defs) {
-                const approval: ApprovalPolicy = (ctx) => reviewedRunApproval(ctx, id);
-                const configured = {
-                    ...defs.workflow,
-                    description,
-                    approval,
-                };
-                return [name, configured] as const;
-            }
-            const { tool, reviewed } = defs;
+            const { tool, reviewed } = PREBUILT_TOOL_DEFS[template];
             if (gate.result === "always") {
                 // The spread keeps eve's workflow brand and entry point, so every tool made from a
                 // template runs its one compiled workflow. The gate is read when the call starts,
@@ -223,15 +206,14 @@ export function factoryTools(slot: number) {
             const described = withDescription(tool(model), description);
             return [name, withRunApproval(described, gate, name)] as const;
         });
-        // Plugin tools only pause before they run; there's no reviewed version yet. Typed plugin
-        // tools all come from eve's agent-browser for now.
+        // Plugin tools only pause before they run; there's no reviewed version yet.
         const cliTools = agent.plugins.flatMap((pluginId) => {
             const { clis } = PLUGINS[pluginId];
             return clis.map((cli) => [cli.name, cliTool(cli, pluginId, factoryId)] as const);
         });
-        const typedTools = agent.plugins.flatMap((pluginId) => PLUGINS[pluginId].tools);
-        const browserTools = await browserToolEntries(typedTools);
-        const pluginTools = [...cliTools, ...browserTools];
+        const webTools = agent.plugins.includes("web_search") ? Object.entries(WEB_SEARCH_TOOLS) : [];
+        const browserTools = agent.plugins.includes("browser") ? await browserToolEntries(PLUGINS.browser.tools) : [];
+        const pluginTools = [...cliTools, ...webTools, ...browserTools];
         const pluginEntries = pluginTools.map(([name, tool]) => {
             const gate = gateFor(agent.toolGates, name);
             return [name, withRunApproval(tool, gate, name)] as const;

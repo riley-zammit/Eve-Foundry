@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetDatabase } from "../../../test/database";
 import { seedFactory } from "../../../test/seed";
-import { getDb, getFactory, loadFactoryConfig, loadToolModel, loadToolSettings } from "./db";
+import { getDb, getFactory, loadFactoryConfig, loadToolModel } from "./db";
 import { type AgentConfig, ORCHESTRATOR_SLOT, PREBUILT_TOOLS } from "./index";
 import { storePluginSecret } from "./secrets";
 
@@ -380,7 +380,7 @@ describe("getFactory", () => {
     });
 });
 
-describe("loadToolModel and loadToolSettings", () => {
+describe("loadToolModel", () => {
     function seedTools(name: string) {
         return seedFactory({
             name,
@@ -396,14 +396,6 @@ describe("loadToolModel and loadToolSettings", () => {
                     template: "generate_image",
                 },
             ],
-            gates: [
-                {
-                    toolKey: "custom_image",
-                    run: "always",
-                    result: "never",
-                    criterion: "Ask first.",
-                },
-            ],
         });
     }
 
@@ -417,30 +409,6 @@ describe("loadToolModel and loadToolSettings", () => {
         expect(defaultModel).toBe(PREBUILT_TOOLS.generate_image.model.default);
     });
 
-    it("returns the tool's model and its gate", async () => {
-        const factory = await seedTools("Acme");
-
-        const custom = await loadToolSettings(factory.id, "custom_image");
-        const fallback = await loadToolSettings(factory.id, "default_image");
-
-        expect(custom).toEqual({
-            model: "acme/image-model",
-            gate: {
-                run: "always",
-                result: "never",
-                criterion: "Ask first.",
-            },
-        });
-        expect(fallback).toEqual({
-            model: PREBUILT_TOOLS.generate_image.model.default,
-            gate: {
-                run: "never",
-                result: "never",
-                criterion: "",
-            },
-        });
-    });
-
     it("throws for a tool name that's only in another factory's library", async () => {
         await seedTools("Acme");
         const globex = await seedFactory({
@@ -449,6 +417,5 @@ describe("loadToolModel and loadToolSettings", () => {
         });
 
         await expect(loadToolModel(globex.id, "custom_image")).rejects.toThrow("custom_image isn't in this factory's library.");
-        await expect(loadToolSettings(globex.id, "custom_image")).rejects.toThrow("custom_image isn't in this factory's library.");
     });
 });

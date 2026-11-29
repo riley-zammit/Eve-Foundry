@@ -2,11 +2,12 @@ import { DEFAULT_MODEL, ORCHESTRATOR_SLOT, SUBAGENT_SLOTS } from "@foundry/facto
 import { getDb } from "@foundry/factory/db";
 import { encryptSecret } from "@foundry/factory/secrets";
 
-// What to attach to an agent, by library name.
+// What to attach to an agent, by library name. Plugins are listed by id.
 type SeedAttach = {
     skills?: string[];
     tools?: string[];
     connections?: string[];
+    plugins?: string[];
 };
 
 type SeedFactoryInput = {
@@ -43,6 +44,7 @@ export async function seedFactory(input: SeedFactoryInput) {
             slot: ORCHESTRATOR_SLOT,
             name: "Orchestrator",
             model: DEFAULT_MODEL,
+            plugins: input.orchestratorAttach?.plugins ?? [],
         },
     });
 
@@ -101,6 +103,7 @@ export async function seedFactory(input: SeedFactoryInput) {
                 name: subagent.name,
                 model: subagent.model ?? DEFAULT_MODEL,
                 description: subagent.description ?? "",
+                plugins: subagent.attach?.plugins ?? [],
             },
         });
         subagents[subagent.name] = row.id;

@@ -17,11 +17,7 @@ test("the builder lists the mocked models and the chat replies with the orchestr
     const factory = await seedFactory({
         name: "Research",
         ownerId: userId,
-        tools: [
-            { name: "web_search", template: "web_search" },
-            { name: "web_fetch", template: "web_fetch" },
-        ],
-        orchestratorAttach: { tools: ["web_search", "web_fetch"] },
+        orchestratorAttach: { plugins: ["web_search"] },
     });
 
     await page.goto(`/factories/${factory.id}`);
@@ -49,8 +45,7 @@ test("a tool the agent calls can't reach a host the e2e server doesn't handle", 
     const factory = await seedFactory({
         name: "Research",
         ownerId: userId,
-        tools: [{ name: "web_fetch", template: "web_fetch" }],
-        orchestratorAttach: { tools: ["web_fetch"] },
+        orchestratorAttach: { plugins: ["web_search"] },
     });
 
     await page.goto(`/factories/${factory.id}`);

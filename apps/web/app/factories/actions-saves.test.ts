@@ -21,14 +21,14 @@ async function seedLibrary(name: string, ownerId: string) {
         name,
         ownerId,
         skills: [{ name: "triage" }, { name: "escalate" }],
-        tools: [{ name: "web_fetch", template: "web_fetch" }],
+        tools: [{ name: "classify", template: "decide" }],
         connections: [{ name: "docs", url: CONNECTION_URL, signedIn: true }],
         orchestratorAttach: {
             skills: ["triage"],
-            tools: ["web_fetch"],
+            tools: ["classify"],
             connections: ["docs"],
         },
-        gates: [{ toolKey: "web_fetch", run: "always", result: "never" }],
+        gates: [{ toolKey: "classify", run: "always", result: "never" }],
     });
     const connectionId = seeded.connections.docs;
     // Connection tools are gated by `<connectionId>:<toolName>`.
@@ -77,7 +77,7 @@ describe("saveAgent", () => {
         actAs(ada.cookie);
         const agent = orchestratorData(factoryA.orchestratorId, {
             skillIds: [factoryA.skills.triage, factoryB.skills.triage],
-            toolIds: [factoryA.tools.web_fetch, factoryB.tools.web_fetch],
+            toolIds: [factoryA.tools.classify, factoryB.tools.classify],
             connectionIds: [factoryA.connections.docs, factoryB.connections.docs],
         });
 
@@ -91,7 +91,7 @@ describe("saveAgent", () => {
         const toolIds = agentTools.map((row) => row.toolId);
         const connectionIds = agentConnections.map((row) => row.connectionId);
         expect(skillIds).toEqual([factoryA.skills.triage]);
-        expect(toolIds).toEqual([factoryA.tools.web_fetch]);
+        expect(toolIds).toEqual([factoryA.tools.classify]);
         expect(connectionIds).toEqual([factoryA.connections.docs]);
     });
 
@@ -201,7 +201,7 @@ describe("deleteItem", () => {
 
     it("removes a deleted tool's gate", async () => {
         actAs(ada.cookie);
-        const toolId = factoryA.tools.web_fetch;
+        const toolId = factoryA.tools.classify;
 
         await deleteItem(factoryA.id, "tools", toolId);
 
@@ -226,7 +226,7 @@ describe("deleteItem", () => {
         const remainingKeys = remainingGates.map((gate) => gate.toolKey);
         expect(credential).toBeNull();
         expect(connectionGates).toEqual([]);
-        expect(remainingKeys).toEqual([factoryA.tools.web_fetch]);
+        expect(remainingKeys).toEqual([factoryA.tools.classify]);
     });
 
     it("leaves another factory's skill in place", async () => {

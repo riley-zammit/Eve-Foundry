@@ -34,8 +34,7 @@ test("a new person signs up, creates a factory, chats with it, comes back, and s
     await expect(page.getByRole("banner")).toContainText(FACTORY_NAME);
     const orchestratorCard = page.getByRole("group", { name: "Orchestrator" });
     await expect(orchestratorCard).toContainText(FACTORY_NAME);
-    await expect(orchestratorCard.getByRole("button", { name: "web_search", exact: true })).toBeVisible();
-    await expect(orchestratorCard.getByRole("button", { name: "web_fetch", exact: true })).toBeVisible();
+    await expect(orchestratorCard.getByRole("button", { name: "Web Search", exact: true })).toBeVisible();
 
     await orchestratorCard.getByRole("button", { name: "Chat", exact: true }).click();
     const composer = page.getByPlaceholder("Message your factory…");
@@ -68,16 +67,10 @@ test("a new person signs up, creates a factory, chats with it, comes back, and s
     expect(orchestrator.slot).toBe(0);
     expect(orchestrator.name).toBe(FACTORY_NAME);
     expect(orchestrator.model).toBe(DEFAULT_MODEL);
+    expect(orchestrator.plugins).toEqual(["web_search"]);
 
-    const tools = await db().tool.findMany({
-        where: { factoryId },
-        include: { agents: true },
-        orderBy: { name: "asc" },
-    });
-    expect(tools.map((tool) => tool.name)).toEqual(["web_fetch", "web_search"]);
-    for (const tool of tools) {
-        expect(tool.agents.map((link) => link.agentId)).toEqual([orchestrator.id]);
-    }
+    const toolCount = await db().tool.count({ where: { factoryId } });
+    expect(toolCount).toBe(0);
 
     const channels = await db().channel.findMany({ where: { factoryId } });
     expect(channels).toHaveLength(1);

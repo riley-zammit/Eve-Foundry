@@ -1,11 +1,25 @@
-import { PREBUILT_TOOLS } from "@foundry/factory";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { webSearchInputSchema, type WebSearchInput } from "./web-search-spec";
 
-// The `web_search` built-in tool. AI Gateway runs its search tools only inside a model call, so a
-// small model makes the one search with the query as given, and the tool returns the raw results.
-// It's the Exa search eve's own web_search uses, with the same settings.
+// The Web Search plugin's `web_search` tool. AI Gateway runs its search tools only inside a model
+// call, so a small model makes the one search with the query as given, and the tool returns the
+// raw results. It's the Exa search eve's own web_search uses, with the same settings. eve's
+// web_search is a provider tool that can only be static, so it couldn't be added per agent.
+
+const DESCRIPTION = `Search the web for real-time information. Use it to find up-to-date information about current events, recent developments, or anything that may have changed since your knowledge cutoff.
+
+Usage notes:
+- Returns up to 10 results, each with its title, URL, publish date when known, and short excerpts
+- Excerpts are short. To read a result in full, fetch its URL
+- Narrow a search with \`domains\` (only those sites), \`category\` (such as news or research papers), or \`since\` (published on or after a date)
+- Search again with different words when the results miss`;
+
+const inputSchema = z.object({
+    query: z.string().min(1).max(500).describe("What to look for, written as a natural search query."),
+    domains: z.array(z.string().min(1).max(253)).max(20).optional().describe("Only return results from these sites, e.g. [\"reuters.com\"]."),
+    category: z.enum(["news", "research paper", "company", "people", "personal site", "financial report"]).optional().describe("Only return this kind of page."),
+    since: z.iso.date().optional().describe("Only return pages published on or after this date, as YYYY-MM-DD."),
+});
 
 // It only forwards the query, so the smallest model that calls tools is enough.
 const SEARCH_MODEL = "openai/gpt-5.4-nano";
@@ -23,17 +37,7 @@ const exaOutputSchema = z.union([
     }),
 ]);
 
-export type WebSearchOutput = {
-    query: string;
-    results: {
-        title: string;
-        url: string;
-        publishedDate: string | null;
-        excerpts: string[];
-    }[];
-};
-
-export async function searchWeb({ query, domains, category, since }: WebSearchInput, signal: AbortSignal): Promise<WebSearchOutput> {
+async function searchWeb({ query, domains, category, since }: z.infer<typeof inputSchema>, signal: AbortSignal) {
     const { gateway, generateText, stepCountIs } = await import("ai");
     const exaSearch = gateway.tools.exaSearch({
         numResults: 10,
@@ -74,8 +78,8 @@ export async function searchWeb({ query, domains, category, since }: WebSearchIn
 }
 
 export const webSearchTool = defineTool({
-    description: PREBUILT_TOOLS.web_search.description,
-    inputSchema: webSearchInputSchema,
+    description: DESCRIPTION,
+    inputSchema,
     label: { start: ({ query }) => `Search ${query}` },
     execute: (input, ctx) => searchWeb(input, ctx.abortSignal),
 });

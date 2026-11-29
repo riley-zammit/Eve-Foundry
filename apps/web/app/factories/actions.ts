@@ -14,7 +14,7 @@ import {
     PLUGINS,
     PREBUILT_TOOLS,
     reservedToolNames,
-    STARTER_TOOLS,
+    STARTER_PLUGINS,
     toConnectionSlug,
     toSlug,
     type AgentData,
@@ -35,38 +35,27 @@ import { listCatalogPlugins, loadPluginContents } from "./plugin-catalog";
 
 // Every action checks the signed-in person owns the factory before touching it.
 
-// A factory starts as its orchestrator with the starter tools, plus the web chat channel.
+// A factory starts as its orchestrator with the starter plugins, plus the web chat channel.
 export async function createFactory(formData: FormData) {
     const user = await requireUser();
     const rawName = String(formData.get("name") ?? "").trim();
     const name = rawName || "Untitled factory";
-    const starterTools = STARTER_TOOLS.map((template) => ({
-        template,
-        name: template,
-    }));
-    const factory = await getDb().$transaction(async (db) => {
-        const created = await db.factory.create({
-            data: {
-                name,
-                ownerId: user.id,
-                tools: { create: starterTools },
-                channels: {
-                    create: { kind: "web" },
+    const factory = await getDb().factory.create({
+        data: {
+            name,
+            ownerId: user.id,
+            agents: {
+                create: {
+                    slot: ORCHESTRATOR_SLOT,
+                    name,
+                    model: DEFAULT_MODEL,
+                    plugins: STARTER_PLUGINS,
                 },
             },
-            include: { tools: true },
-        });
-        const toolLinks = created.tools.map((tool) => ({ toolId: tool.id }));
-        await db.agent.create({
-            data: {
-                factoryId: created.id,
-                slot: ORCHESTRATOR_SLOT,
-                name,
-                model: DEFAULT_MODEL,
-                tools: { create: toolLinks },
+            channels: {
+                create: { kind: "web" },
             },
-        });
-        return created;
+        },
     });
     redirect(`/factories/${factory.id}`);
 }

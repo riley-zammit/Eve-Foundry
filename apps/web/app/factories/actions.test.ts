@@ -54,8 +54,8 @@ const ACTION_CALLS: Record<string, (seed: Seed) => Promise<unknown>> = {
     }),
     saveTool: (seed) => actions.saveTool(seed.factoryId, {
         id: "new-tool",
-        template: "web_fetch",
-        name: "fetcher",
+        template: "decide",
+        name: "classify",
         description: "",
         model: "",
     }),
@@ -113,8 +113,8 @@ async function seedFactory(ownerId: string): Promise<Seed> {
             },
             tools: {
                 create: {
-                    template: "web_fetch",
-                    name: "web_fetch",
+                    template: "decide",
+                    name: "decide",
                 },
             },
             connections: {
@@ -253,10 +253,23 @@ describe("createFactory", () => {
             where: {
                 id: { not: seed.factoryId },
             },
+            include: {
+                agents: true,
+                tools: true,
+                channels: true,
+            },
         });
         expect(error).toBeInstanceOf(RedirectError);
         expect(error).toMatchObject({ path: `/factories/${created.id}` });
         expect(created.ownerId).toBe(ada.userId);
+        const [orchestrator] = created.agents;
+        expect(created.agents).toHaveLength(1);
+        expect(orchestrator.slot).toBe(ORCHESTRATOR_SLOT);
+        expect(orchestrator.name).toBe("Support Desk");
+        expect(orchestrator.plugins).toEqual(["web_search"]);
+        expect(created.tools).toEqual([]);
+        const channelKinds = created.channels.map((channel) => channel.kind);
+        expect(channelKinds).toEqual(["web"]);
     });
 
     it("sends a signed-out caller to sign in and makes nothing", async () => {

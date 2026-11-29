@@ -47,11 +47,11 @@ test("another person sees nothing of a factory, can't start its sign-in, and can
         name: "Ada's",
         ownerId: ada.userId,
         skills: [{ name: "ada-secret-skill", content: "Ada's secret." }],
-        tools: [{ name: "ada_fetch", template: "web_fetch" }],
+        tools: [{ name: "ada_classify", template: "decide" }],
         connections: [{ name: "ada-crm", url: MCP_URL, signedIn: true }],
         orchestratorAttach: {
             skills: ["ada-secret-skill"],
-            tools: ["ada_fetch"],
+            tools: ["ada_classify"],
             connections: ["ada-crm"],
         },
     });
@@ -78,8 +78,8 @@ test("another person sees nothing of a factory, can't start its sign-in, and can
     await composer.fill("hello");
     await composer.press("Enter");
     const reply = page.getByText(/^Tools: /);
-    // eve's own tools and run_code come with every agent; web_fetch and web_search are the only
-    // library tools, and none of Ada's are there.
+    // eve's own tools and run_code come with every agent; web_fetch and web_search come from the
+    // starter Web Search plugin, and none of Ada's tools are there.
     await expect(reply).toHaveText("Tools: eve__skill, eve__task_cancel, eve__task_wait, run_code, web_fetch, web_search");
     await expect(reply).not.toContainText("ada-crm__");
 
