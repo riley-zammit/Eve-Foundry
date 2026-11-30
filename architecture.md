@@ -50,7 +50,7 @@ Later: compile a factory's config into a standalone eve project for export or de
   - **Duplicates:** a service on both keeps Connect's version. Two entries are the same service when their MCP hosts or names match.
   - **Channel services** (Slack, Discord, Teams, Telegram) stay out of the catalog; channels come from eve.
   - The page starts loading the catalog without waiting on it, so the picker is usually ready when it opens.
-  - Adding a connector creates a connection with the server's URL; OAuth connectors are then signed in from the inspector. API-key connectors (servers whose manifest reads a token from a header) are disabled until header credentials are built. Icons go through `/connector-icons/[hash]`: Connect's from the snapshot, ClawHub's proxied because ClawHub serves them same-origin only. Custom URLs still work.
+  - Adding a connector creates a connection with the server's URL; OAuth connectors are then signed in from the inspector, and API-key connectors take their keys there (see [Connection patterns](#connection-patterns)). Icons go through `/connector-icons/[hash]`: Connect's from the snapshot, ClawHub's proxied because ClawHub serves them same-origin only. Custom URLs still work.
 - **Saved but not live:** schedules.
 
 ### Bot channels
@@ -64,7 +64,7 @@ Discord and Telegram each run on one Foundry bot, through eve's channel for the 
 - **What each bot answers:** Discord's `/ask` command (eve's Gateway relay for DMs and mentions isn't set up); Telegram private chats, and commands, mentions, and replies in groups.
 - **Approvals:** button answers keep each platform's default identity. They resume a session that already has its factory.
 - **Relinking:** old threads in a place keep their sessions and the factory they started with. A message routed to a different factory than its session's doesn't run the old one (`factoryIdOf` in `agent/lib/factory.ts`).
-- **Not built yet:** API-key/header auth for MCPs, and rendering of approvals/questions in the chat.
+- **Not built yet:** rendering of approvals/questions in the chat.
 
 ### Accounts
 People sign up with an email and password. Each factory belongs to the person who made it (`Factory.ownerId`), and only they can open, edit, or chat with it.
@@ -85,9 +85,43 @@ One module, `packages/factory/src/auth/` (`@foundry/factory/auth`), handles ever
 3. **`dynamic-registration`** (`auth/oauth.ts`): Foundry registers itself at the server's `registration_endpoint` once per issuer and redirect URI, and caches the result in `RegisteredClient`.
 
 - **Flow:** the inspector's Sign in button opens `/oauth/start` in a popup. It discovers the server (401 `WWW-Authenticate`, RFC 9728 resource metadata, then RFC 8414/OIDC metadata), keeps the attempt (PKCE verifier, client, state) in an encrypted, httpOnly cookie scoped to the callback, and redirects to the consent page. `/oauth/callback` exchanges the code, stores the credential, and tells the builder over the `foundry:sign-in` BroadcastChannel. The builder only ever sees a `SignInStatus`.
-- **Safety:** every URL a server hands back must pass `isAllowedMcpUrl`, and nothing follows redirects. The issuer must match its metadata, and the resource must be a prefix of the server URL. Tokens are only sent to the exact URL that signed in. Saving a new URL signs the connection out, and deleting a connection revokes its Connect grant.
+- **Safety:** every URL a server hands back must pass `isAllowedMcpUrl`, and nothing follows redirects. The issuer must match its metadata, and the resource must be a prefix of the server URL. Tokens are only sent to the exact URL that signed in. Saving a new URL signs the connection out and deletes its API keys, and deleting a connection revokes its Connect grant.
 - **Runtime:** `agent/lib/mcp-tools.ts` reads the token with `connectionToken` for each list and call. It refreshes under a `SELECT … FOR UPDATE` row lock, so concurrent turns refresh once. Servers that rotate refresh tokens revoke the whole grant when an old one is reused. A rejected token is forgotten and the call retried once; after that, and after a rejected refresh (`needsReconnect`), calls fail telling the model someone must sign in again from the builder.
 - **Coverage:** all 50 OAuth servers in the ClawHub catalog passed discovery. 16 accept a client metadata document and 34 need dynamic registration.
+
+### Connection patterns
+Every way a plugin or catalog listing describes an MCP server, and what Foundry does with each. Surveyed on 2026-11-30: about 300 distinct servers in Anthropic's two marketplaces (`claude-plugins-official`, `knowledge-work-plugins`) and the outside repos they point to, plus the 74 servers in OpenClaw's official ClawHub packages. Vercel Connect's snapshot only lists OAuth servers. A server's config says two things, where the server is and how it signs in, so there's a table for each.
+
+**The rule:** any plugin can be added, and setup happens afterwards on its connections: API keys, sign-in. A server Foundry can't use is counted under the plugin's "Left out" and never becomes a connection. The parsing is `remoteServer` (`apps/web/app/factories/plugin-catalog/marketplace.ts`) and `packageConnectors` (`connector-catalog/clawhub.ts`).
+
+**Where the server is**
+
+| Pattern | Config | Examples | Count | Foundry |
+|---|---|---|---|---|
+| https URL | `"url": "https://mcp.notion.com/mcp"` | Notion, Linear, Atlassian, Stripe, HubSpot | ~219, plus 74 on ClawHub | A connection to the URL. |
+| No URL, named after a service | `"gmail": { "type": "http" }` | Gmail, Google Calendar | 8 | A service connection when the name matches one of Foundry's (`toConnectionSlug`). Google Drive, Snowflake, Databricks, Benchling, and Informatica don't, so they're left out. |
+| Settings in the URL | `"${JFROG_URL}/mcp"`, `"${user_config.server_url}"`, `"https://${DD_MCP_DOMAIN:-not-setup}/v1/mcp"` | JFrog, ActiveCampaign, Datadog's plugin, Logfire, AWS DevOps Agent, Sourcegraph, SigNoz | 7 | Left out for now. Needs non-secret settings on the connection. |
+| Local program | `"command": "npx", "args": [...]`, often with `env` | Playwright, Firebase, Cloud SQL, Looker, Pinecone | 66 | Left out. The sandbox has no network, and nothing else runs programs. |
+| localhost URL | `"url": "http://127.0.0.1:5000/mcp"` | Autodesk Fusion, CockroachDB toolbox | 3 | Left out: `isAllowedMcpUrl` refuses it. |
+| Old SSE transport | `"type": "sse"` | PayPal sandbox | 1 | Left out: Foundry's client (`src/mcp.ts`) only speaks Streamable HTTP. |
+
+**How it signs in** (servers with an https URL)
+
+| Pattern | Config | Examples | Count | Foundry |
+|---|---|---|---|---|
+| None | Nothing | PubMed, Context7, DeepWiki, Excalidraw | 16 on ClawHub; plugins don't say | Works without a sign-in. |
+| OAuth | Nothing. The server answers 401 and publishes its auth metadata | Notion, Linear, Atlassian, Asana | Most of the rest | Sign in from the inspector. See [Connection sign-in](#connection-sign-in). |
+| OAuth with client hints | `"oauth": { "clientId": "…", "callbackPort": 3118 }`, `{ "scope": "mcp" }`, `{ "authServerMetadataUrl": "…" }` | Slack, Render, MongoDB Atlas, Wingspan, CodeRabbit; on ClawHub Granola, Luma, Indeed, Justworks, Enterpret | 10 | Ignored, since the client ids are Claude's. Normal sign-in, which fails when the server accepts neither Connect nor Foundry's own client. |
+| API key in a header | `"Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"`; other schemes like `"Token token=${PAGERDUTY_API_KEY}"` and `"X-API-Key": "${TINYFISH_API_KEY:-}"` | GitHub, Zoom (3 servers), Sonatype, PagerDuty, TinyFish, PostHog on ClawHub | 8, plus 4 left out for their URL or transport | Each `${NAME}` becomes an API key on the connection, set after it's added and stored encrypted (`ConnectionSecret`). They're filled in for each request. `${NAME:-default}` uses the default while the key is unset. A server can need more than one key, like Datadog's `DD_API_KEY` and `DD_APPLICATION_KEY`. |
+| Setting in a header | `"mcp-cluster-id": "${COCKROACHDB_CLUSTER_ID}"` | CockroachDB Cloud | 1 | Treated as an API key: every header placeholder is stored encrypted. |
+| Fixed headers | `"x-posthog-mcp-consumer": "plugin"`, `"User-Agent": "…"` | PostHog, Figma, Miro, Exa, Supabase, Postman, Lusha, MercadoPago, Confidence (2 servers) | 10 | Sent as is. |
+| Placeholder Foundry can't fill | `"x-region": "${user_config.region}"` | None seen yet | 0 | Left out. |
+| Placeholder without `${}` | `"cld-api-key": "api_key"` | Cloudinary MediaFlows | 1 | Sent as is, so it won't authenticate. It looks the same as a fixed header. |
+
+- **Headers:** stored on the connection (`Connection.headers`) when it's created and never changed. A connection added by URL has none. Names are lowercased. A header the client sets itself (`accept`, `content-type`, `mcp-session-id`, …) or a value with a line break leaves the server out.
+- **Keys and sign-in together:** a sign-in's token replaces any `authorization` header the connection sends.
+- **Keys only go to their URL:** saving a new URL deletes the connection's keys, as it signs the connection out. The builder learns which keys are set, never their values.
+- **`userConfig`:** a `plugin.json` can declare settings with a title, description, and `sensitive` flag (ActiveCampaign, Grafana, Dash0, Langfuse, and others). Claude Code asks for them when a plugin is turned on. Foundry ignores it for now; it's the format to read when URL settings come.
 
 ### Services
 Some products have no MCP server we can sign in to, so Foundry connects to them itself: its own OAuth app and its own tools. Today that's Gmail, Google Calendar, and Google Sheets.
@@ -177,6 +211,7 @@ erDiagram
     AGENT ||--o{ AGENT_CONNECTION : attaches
     CONNECTION ||--o{ AGENT_CONNECTION : "attached to"
     CONNECTION ||--o| CONNECTION_CREDENTIAL : "signed in with"
+    CONNECTION ||--o{ CONNECTION_SECRET : "API keys"
     FACTORY ||--o{ PLUGIN_SECRET : "sets env for plugins"
     FACTORY ||--o{ TOOL_GATE : "approvals per tool"
 
@@ -217,6 +252,13 @@ erDiagram
         string name "eve connection name: a-z, 0-9, dashes; unique per factory"
         string url "https only; empty for a service"
         string service "service id such as gmail; null for an MCP server"
+        json headers "sent with each request; ${NAME} is an API key; set on create"
+    }
+    CONNECTION_SECRET {
+        string connectionId PK, FK
+        string name PK "a placeholder in the connection's headers"
+        string encrypted "AES-256-GCM, v1.iv.tag.ciphertext"
+        datetime updatedAt
     }
     CONNECTION_CREDENTIAL {
         string connectionId PK, FK
@@ -290,7 +332,7 @@ erDiagram
     }
 ```
 
-- **Deletes:** deleting a factory cascades to everything. Deleting an agent, skill, tool, or connection cascades to its attachment rows only (and a connection's credential). Gates are keyed by string, so deleting a tool or connection drops its gates by hand.
+- **Deletes:** deleting a factory cascades to everything. Deleting an agent, skill, tool, or connection cascades to its attachment rows only (and a connection's credential and API keys). Gates are keyed by string, so deleting a tool or connection drops its gates by hand.
 - **Positions:** only `y` is stored. The lane fixes `x`, and the orchestrator is always at the origin.
 - **Saving:** each entity saves on its own through an upsert server action (`saveAgent`, `saveSkill`, …, `deleteItem`), 600ms after its last edit. The builder generates IDs, so new items show up instantly. Next.js runs a client's actions in order, so a create always lands before an attach. An agent's save replaces its attachments with only this factory's items.
 - **Library scope:** items belong to one factory.
@@ -409,7 +451,7 @@ Session state, which eve keeps:
 - Conversation history lives in eve's workflow store, not in Postgres. A `Chat` table can be added later for titles and listing.
 
 ### Planned additions
-- Header/API-key credentials for MCP connections, stored in `ConnectionCredential` like the OAuth tokens.
+- Settings for MCP connections whose URL needs them (see [Connection patterns](#connection-patterns)).
 - Per-user connection sign-ins: the Connect subject becomes the user, and chat sign-in through eve's interactive authorization can sit on the same storage.
 - `Usage` (factory, agent, model, tokens per turn), for quotas and billing.
 - `FactoryVersion` (immutable snapshots) if sessions need to stay on the config they started with.
@@ -456,7 +498,7 @@ Session state, which eve keeps:
   1. A model credential, then a real end-to-end chat that includes delegating to a subagent.
   2. Rendering approvals and questions in the chat, and the files tools save in the sandbox.
   3. Wiring schedules (`defineDynamicSchedules`).
-  4. Header/API-key MCP credentials, plus DNS-rebinding protection.
+  4. DNS-rebinding protection.
   5. Tests for `loadFactoryConfig` and the save actions.
   6. Fixing lint.
 
