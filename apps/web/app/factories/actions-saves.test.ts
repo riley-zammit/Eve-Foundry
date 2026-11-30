@@ -5,7 +5,7 @@ import { signUpWithCookie } from "../../../../test/accounts";
 import { actAs, rowsOf } from "../../../../test/actions";
 import { resetDatabase } from "../../../../test/database";
 import { seedFactory } from "../../../../test/seed";
-import { deleteItem, saveAgent, saveChannel, saveConnection } from "./actions";
+import { deleteItem, saveAgent, saveChannel, saveConnection, saveConnectionKey } from "./actions";
 
 vi.mock("next/headers", async () => (await import("../../../../test/actions")).nextHeaders);
 vi.mock("next/navigation", async () => (await import("../../../../test/actions")).nextNavigation);
@@ -15,14 +15,23 @@ vi.mock("next/navigation", async () => (await import("../../../../test/actions")
 
 const CONNECTION_URL = "https://example.com/mcp";
 
-// A factory with an orchestrator, two skills, a gated tool, and a signed-in connection.
+// A factory with an orchestrator, two skills, a gated tool, and a signed-in connection with an
+// API key.
 async function seedLibrary(name: string, ownerId: string) {
     const seeded = await seedFactory({
         name,
         ownerId,
         skills: [{ name: "triage" }, { name: "escalate" }],
         tools: [{ name: "classify", template: "decide" }],
-        connections: [{ name: "docs", url: CONNECTION_URL, signedIn: true }],
+        connections: [
+            {
+                name: "docs",
+                url: CONNECTION_URL,
+                headers: { "x-api-key": "${DOCS_KEY}" },
+                keys: { DOCS_KEY: "docs-key" },
+                signedIn: true,
+            },
+        ],
         orchestratorAttach: {
             skills: ["triage"],
             tools: ["classify"],
@@ -141,7 +150,7 @@ describe("saveAgent", () => {
 });
 
 describe("saveConnection", () => {
-    it("signs the connection out when its URL changes", async () => {
+    it("signs the connection out and deletes its API keys when its URL changes", async () => {
         actAs(ada.cookie);
         const connectionId = factoryA.connections.docs;
 
@@ -150,17 +159,21 @@ describe("saveConnection", () => {
             name: "docs",
             url: "https://example.com/other-mcp",
             service: null,
+            headers: {},
+            savedKeys: [],
             signIn: null,
         });
 
         const db = getDb();
         const connection = await db.connection.findUniqueOrThrow({ where: { id: connectionId } });
         const credential = await db.connectionCredential.findUnique({ where: { connectionId } });
+        const keys = await db.connectionSecret.findMany({ where: { connectionId } });
         expect(connection.url).toBe("https://example.com/other-mcp");
         expect(credential).toBeNull();
+        expect(keys).toEqual([]);
     });
 
-    it("keeps the sign-in when the URL is the same", async () => {
+    it("keeps the sign-in, API keys, and headers when the URL is the same", async () => {
         actAs(ada.cookie);
         const connectionId = factoryA.connections.docs;
 
@@ -169,11 +182,54 @@ describe("saveConnection", () => {
             name: "docs",
             url: CONNECTION_URL,
             service: null,
+            headers: { "x-api-key": "${OTHER_KEY}" },
+            savedKeys: [],
             signIn: null,
         });
 
-        const credential = await getDb().connectionCredential.findUnique({ where: { connectionId } });
+        const db = getDb();
+        const connection = await db.connection.findUniqueOrThrow({ where: { id: connectionId } });
+        const credential = await db.connectionCredential.findUnique({ where: { connectionId } });
+        const keys = await db.connectionSecret.findMany({ where: { connectionId } });
         expect(credential?.serverUrl).toBe(CONNECTION_URL);
+        expect(keys.map((key) => key.name)).toEqual(["DOCS_KEY"]);
+        expect(connection.headers).toEqual({ "x-api-key": "${DOCS_KEY}" });
+    });
+});
+
+describe("saveConnectionKey", () => {
+    it("stores a key the connection's headers use, encrypted", async () => {
+        actAs(ada.cookie);
+        const connectionId = factoryA.connections.docs;
+
+        await saveConnectionKey(factoryA.id, connectionId, "DOCS_KEY", "new-docs-key");
+
+        const key = await getDb().connectionSecret.findFirstOrThrow({ where: { connectionId } });
+        expect(key.name).toBe("DOCS_KEY");
+        expect(key.encrypted).not.toContain("new-docs-key");
+    });
+
+    it("refuses a key the connection's headers don't use", async () => {
+        actAs(ada.cookie);
+        const connectionId = factoryA.connections.docs;
+
+        const saving = saveConnectionKey(factoryA.id, connectionId, "OTHER_KEY", "value");
+
+        await expect(saving).rejects.toThrow("This connection doesn't use OTHER_KEY.");
+        const keys = await getDb().connectionSecret.findMany({ where: { connectionId } });
+        expect(keys.map((key) => key.name)).toEqual(["DOCS_KEY"]);
+    });
+
+    it("won't touch another factory's connection", async () => {
+        actAs(ada.cookie);
+        const gracesConnectionId = factoryB.connections.docs;
+        const before = await getDb().connectionSecret.findMany({ where: { connectionId: gracesConnectionId } });
+
+        const saving = saveConnectionKey(factoryA.id, gracesConnectionId, "DOCS_KEY", "value");
+
+        await expect(saving).rejects.toThrow();
+        const after = await getDb().connectionSecret.findMany({ where: { connectionId: gracesConnectionId } });
+        expect(after).toEqual(before);
     });
 });
 

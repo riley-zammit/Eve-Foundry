@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDatabase } from "../../../test/database";
 import { getDb } from "./db";
-import { decryptSecret, encryptSecret, loadPluginEnv, storePluginSecret } from "./secrets";
+import { decryptSecret, encryptSecret, loadConnectionHeaders, loadPluginEnv, storeConnectionSecret, storePluginSecret } from "./secrets";
 
 // Secrets at rest: bound to where they're stored, loud when tampered with, and refused under a bad key.
 
@@ -12,6 +12,20 @@ const SECRET_NAME = "API_TOKEN";
 
 function createFactory(name: string) {
     return getDb().factory.create({ data: { name } });
+}
+
+const CONNECTION_URL = "https://mcp.example.com/mcp";
+const KEY_NAME = "DOCS_TOKEN";
+
+function createConnection(factoryId: string) {
+    return getDb().connection.create({
+        data: {
+            factoryId,
+            name: "docs",
+            url: CONNECTION_URL,
+            headers: { authorization: "Bearer ${DOCS_TOKEN}" },
+        },
+    });
 }
 
 describe("encryptSecret and decryptSecret", () => {
@@ -126,5 +140,53 @@ describe("plugin secrets", () => {
         });
 
         await expect(loadPluginEnv(globex.id, PLUGIN_ID, [SECRET_NAME])).rejects.toThrow();
+    });
+});
+
+describe("connection API keys", () => {
+    beforeEach(async () => {
+        await resetDatabase();
+    });
+
+    it("stores a key encrypted and fills it into the connection's headers", async () => {
+        const factory = await createFactory("Acme");
+        const connection = await createConnection(factory.id);
+
+        await storeConnectionSecret(factory.id, connection.id, KEY_NAME, "plain");
+
+        const row = await getDb().connectionSecret.findUniqueOrThrow({
+            where: {
+                connectionId_name: {
+                    connectionId: connection.id,
+                    name: KEY_NAME,
+                },
+            },
+        });
+        expect(row.encrypted).not.toContain("plain");
+        const loaded = await loadConnectionHeaders({
+            factoryId: factory.id,
+            connectionId: connection.id,
+            url: CONNECTION_URL,
+        });
+        expect(loaded).toEqual({
+            headers: { authorization: "Bearer plain" },
+            keys: [KEY_NAME],
+            missing: [],
+        });
+    });
+
+    it("fills in no keys for a URL the connection isn't saved with", async () => {
+        const factory = await createFactory("Acme");
+        const connection = await createConnection(factory.id);
+        await storeConnectionSecret(factory.id, connection.id, KEY_NAME, "plain");
+
+        const loaded = await loadConnectionHeaders({
+            factoryId: factory.id,
+            connectionId: connection.id,
+            url: "https://attacker.example.com/mcp",
+        });
+
+        expect(loaded.missing).toEqual([KEY_NAME]);
+        expect(JSON.stringify(loaded.headers)).not.toContain("plain");
     });
 });

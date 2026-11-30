@@ -7,6 +7,7 @@ import { callMcpServerTool, listMcpServerTools, McpUnauthorizedError } from "./m
 // over the network to it.
 
 const TOKEN = "secret-token";
+const HEADERS = { authorization: `Bearer ${TOKEN}` };
 const SESSION_ID = "session-1";
 
 type RpcRequest = {
@@ -118,7 +119,7 @@ beforeEach(() => {
 
 describe("listMcpServerTools", () => {
     it("lists every page of tools, in one session", async () => {
-        const tools = await listMcpServerTools(url, TOKEN);
+        const tools = await listMcpServerTools(url, HEADERS);
 
         expect(tools).toEqual([
             {
@@ -144,19 +145,29 @@ describe("listMcpServerTools", () => {
     it("reads answers sent as server-sent events", async () => {
         respondWithSse = true;
 
-        const tools = await listMcpServerTools(url, TOKEN);
+        const tools = await listMcpServerTools(url, HEADERS);
 
         expect(tools.map((tool) => tool.name)).toEqual(["search_contacts", "no_schema"]);
     });
 
+    it("sends the connection's headers with every request", async () => {
+        await listMcpServerTools(url, {
+            ...HEADERS,
+            "x-api-key": "key-1",
+        });
+
+        const apiKeys = received.map(({ headers }) => headers["x-api-key"]);
+        expect(apiKeys).toEqual(["key-1", "key-1", "key-1", "key-1"]);
+    });
+
     it("says when the server wants a sign-in", async () => {
-        await expect(listMcpServerTools(url, "wrong-token")).rejects.toBeInstanceOf(McpUnauthorizedError);
+        await expect(listMcpServerTools(url, { authorization: "Bearer wrong-token" })).rejects.toBeInstanceOf(McpUnauthorizedError);
     });
 
     it("refuses to follow a redirect", async () => {
         const redirectUrl = url.replace("/mcp", "/redirect");
 
-        await expect(listMcpServerTools(redirectUrl, TOKEN)).rejects.toThrow("The MCP server redirected.");
+        await expect(listMcpServerTools(redirectUrl, HEADERS)).rejects.toThrow("The MCP server redirected.");
     });
 });
 
@@ -164,7 +175,7 @@ describe("callMcpServerTool", () => {
     it("calls a tool with its arguments", async () => {
         const signal = AbortSignal.timeout(5000);
 
-        const callResult = await callMcpServerTool(url, TOKEN, "search_contacts", { query: "Ada" }, signal);
+        const callResult = await callMcpServerTool(url, HEADERS, "search_contacts", { query: "Ada" }, signal);
 
         expect(callResult).toEqual({
             content: [{ type: "text", text: "[{\"name\":\"Ada\"}]" }],
@@ -181,6 +192,6 @@ describe("callMcpServerTool", () => {
     it("passes on the server's error", async () => {
         const signal = AbortSignal.timeout(5000);
 
-        await expect(callMcpServerTool(url, TOKEN, "made_up", {}, signal)).rejects.toThrow("Unknown tool made_up");
+        await expect(callMcpServerTool(url, HEADERS, "made_up", {}, signal)).rejects.toThrow("Unknown tool made_up");
     });
 });

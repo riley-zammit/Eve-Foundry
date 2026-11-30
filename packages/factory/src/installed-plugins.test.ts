@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetDatabase } from "../../../test/database";
 import { attachablePluginIds, getDb, getFactory, installPlugin, loadFactoryConfig, uninstallPlugin } from "./db";
-import { DEFAULT_MODEL, ORCHESTRATOR_SLOT } from "./index";
+import { DEFAULT_MODEL, ORCHESTRATOR_SLOT, type InstalledPluginData } from "./index";
 
 // Plugins added from the plugin catalog, against a real database.
 
-const SALES = {
+const SALES: Omit<InstalledPluginData, "id"> = {
     sourceId: "knowledge-work-plugins/sales",
     title: "Sales",
     description: "Prospect, craft outreach, and build deal strategy.",
@@ -28,7 +28,7 @@ const SALES = {
         {
             name: "gmail",
             url: "",
-            service: "gmail" as const,
+            service: "gmail",
             headers: {},
         },
     ],

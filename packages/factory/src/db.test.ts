@@ -288,6 +288,7 @@ describe("getFactory", () => {
     const PLUGIN_ID = "image_editing";
     const SECRET_NAME = "API_TOKEN";
     const SECRET_VALUE = "hunter2-plaintext";
+    const KEY_VALUE = "crm-key-plaintext";
 
     function seedSignedIn() {
         return seedFactory({
@@ -297,6 +298,8 @@ describe("getFactory", () => {
                 {
                     name: "crm",
                     url: "https://mcp.example.com",
+                    headers: { "x-api-key": "${CRM_KEY}" },
+                    keys: { CRM_KEY: KEY_VALUE },
                     signedIn: true,
                 },
             ],
@@ -310,11 +313,12 @@ describe("getFactory", () => {
         return parts;
     }
 
-    it("shows plugin secret names and sign-in status, never tokens or secret values", async () => {
+    it("shows secret names and sign-in status, never tokens or secret values", async () => {
         const factory = await seedSignedIn();
         await storePluginSecret(factory.id, PLUGIN_ID, SECRET_NAME, SECRET_VALUE);
         const connectionId = factory.connections.crm;
         const credential = await getDb().connectionCredential.findUniqueOrThrow({ where: { connectionId } });
+        const apiKey = await getDb().connectionSecret.findFirstOrThrow({ where: { connectionId } });
         const secret = await getDb().pluginSecret.findUniqueOrThrow({
             where: {
                 factoryId_pluginId_name: {
@@ -334,15 +338,17 @@ describe("getFactory", () => {
         expect(json).not.toContain("seeded-access-token");
         expect(json).not.toContain("seeded-refresh-token");
         expect(json).not.toContain(SECRET_VALUE);
+        expect(json).not.toContain(KEY_VALUE);
         if (!credential.encrypted) {
             throw new Error("The seeded credential has no stored tokens.");
         }
-        const sealed = [...sealedParts(secret.encrypted), ...sealedParts(credential.encrypted)];
+        const sealed = [...sealedParts(secret.encrypted), ...sealedParts(credential.encrypted), ...sealedParts(apiKey.encrypted)];
         for (const part of sealed) {
             expect(json).not.toContain(part);
         }
         expect(data?.pluginSecrets).toEqual({ [PLUGIN_ID]: [SECRET_NAME] });
         const [connection] = data?.connections ?? [];
+        expect(connection.savedKeys).toEqual(["CRM_KEY"]);
         expect(connection.signIn).toEqual({
             method: "dynamic-registration",
             signedInAt: credential.signedInAt.getTime(),

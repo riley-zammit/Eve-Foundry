@@ -115,21 +115,38 @@ beforeEach(async () => {
 });
 
 describe("addPlugin", () => {
-    it("flags a plugin whose only server needs an API key, and adds nothing", async () => {
+    it("adds a plugin whose only server needs an API key, keeping the key's header", async () => {
         const result = await addPlugin(factoryId, "claude-plugins-official/github");
 
-        expect(result).toEqual({ error: "GitHub needs an API key, which Foundry can't send yet." });
+        expect(result).toMatchObject({
+            plugin: {
+                sourceId: "claude-plugins-official/github",
+                servers: [
+                    {
+                        name: "github",
+                        url: "https://api.githubcopilot.com/mcp/",
+                        headers: { authorization: "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" },
+                    },
+                ],
+            },
+        });
         const installed = await getDb().installedPlugin.findMany({ where: { factoryId } });
-        expect(installed).toEqual([]);
+        const sourceIds = installed.map((plugin) => plugin.sourceId);
+        expect(sourceIds).toEqual(["claude-plugins-official/github"]);
     });
 
-    it("adds a plugin with skills even when its server needs an API key", async () => {
+    it("adds a plugin with skills and a server that needs an API key", async () => {
         const result = await addPlugin(factoryId, "claude-plugins-official/sentry");
 
         expect(result).toMatchObject({
             plugin: {
                 sourceId: "claude-plugins-official/sentry",
-                servers: [{ name: "sentry", needsApiKey: true }],
+                servers: [
+                    {
+                        name: "sentry",
+                        headers: { authorization: "Bearer ${SENTRY_TOKEN}" },
+                    },
+                ],
             },
         });
         const installed = await getDb().installedPlugin.findMany({ where: { factoryId } });
