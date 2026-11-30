@@ -3,8 +3,8 @@ import { getDb } from "./db";
 import { BOT_CHANNEL_KINDS, type BotChannelKind } from "./index";
 
 // Foundry runs one bot per platform, shared by every factory. A factory's bot channel answers in
-// one place there: a Slack workspace, a Discord server or DM, a Teams organization, or a Telegram
-// chat. The owner links a place by sending the bot a code from the builder, from that place.
+// one place there: a Discord server or DM, or a Telegram chat. The owner links a place by sending
+// the bot a code from the builder, from that place.
 
 // No 0, o, 1, i, or l, so a retyped code still works.
 const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";

@@ -62,7 +62,7 @@ const ACTION_CALLS: Record<string, (seed: Seed) => Promise<unknown>> = {
     }),
     saveChannel: (seed) => actions.saveChannel(seed.factoryId, {
         id: "new-channel",
-        kind: "discord",
+        kind: "telegram",
         enabled: true,
         y: 0,
         placeId: null,
@@ -138,8 +138,8 @@ async function seedFactory(ownerId: string): Promise<Seed> {
             },
             channels: {
                 create: {
-                    kind: "slack",
-                    placeId: "T0123",
+                    kind: "discord",
+                    placeId: "1100000000000000001",
                 },
             },
         },

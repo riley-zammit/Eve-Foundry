@@ -136,25 +136,15 @@ export function attachedGroups(attached: AttachedItem[]) {
 
 export const CHANNEL_LABELS: Record<string, string> = {
     web: "Web chat",
-    slack: "Slack",
     discord: "Discord",
-    teams: "Teams",
     telegram: "Telegram",
 };
 
 // How to link a bot channel: add Foundry's bot, then send it the code from where it should answer.
 export const CHANNEL_LINK_STEPS: Record<BotChannelKind, { install: string; send: string }> = {
-    slack: {
-        install: "Add the bot to your Slack workspace.",
-        send: "Mention the bot with this code in any channel, or send it in a DM:",
-    },
     discord: {
         install: "Add the bot to your Discord server.",
         send: "Run /ask with this code in the server, or in a DM with the bot:",
-    },
-    teams: {
-        install: "Add the bot to Teams.",
-        send: "Mention the bot with this code, or send it in a personal chat:",
     },
     telegram: {
         install: "Open a chat with the bot. It sends the code for you.",

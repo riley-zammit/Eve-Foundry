@@ -39,10 +39,5 @@ function installUrl(kind: BotChannelKind, code: string) {
         const bot = process.env.TELEGRAM_BOT_USERNAME;
         return bot ? `https://t.me/${bot}?start=${code}` : null;
     }
-    const urls = {
-        slack: process.env.SLACK_INSTALL_URL,
-        discord: process.env.DISCORD_INSTALL_URL,
-        teams: process.env.TEAMS_INSTALL_URL,
-    };
-    return urls[kind] || null;
+    return process.env.DISCORD_INSTALL_URL || null;
 }

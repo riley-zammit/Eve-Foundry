@@ -25,7 +25,7 @@
   "dependencies": {
     "@eve/agent-browser": "^0.3.0",
     "@foundry/factory": "*",
-    "@vercel/connect": "2.7.0",
+    "@vercel/connect": "^2.9.6",
     "@vercel/sandbox": "^4.0.0",
     "ai": "^7.0.172",
     "eve": "^1.0.0-rc.18",
@@ -35,6 +35,7 @@
     "@types/node": "26.x",
     "msw": "^3.0.8",
     "typescript": "7.0.2",
+    "vercel": "^68.0.0",
     "vitest": "^5.1.2"
   },
   "engines": {

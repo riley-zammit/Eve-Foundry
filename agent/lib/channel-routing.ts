@@ -52,19 +52,6 @@ export async function routeMessage({ kind, placeId, text, auth, reply }: Inbound
     };
 }
 
-// A message that can't link or get a note, like an edit: it runs the place's factory or nothing.
-export async function routeQuietly(kind: BotChannelKind, placeId: string, auth: SessionAuthContext | null) {
-    if (!auth) {
-        return null;
-    }
-    const { channelInPlace } = await import("@foundry/factory/channels");
-    const channel = await channelInPlace(kind, placeId);
-    if (!channel?.enabled) {
-        return null;
-    }
-    return { auth: withFactory(auth, channel.factoryId) };
-}
-
 function withFactory(auth: SessionAuthContext, factoryId: string) {
     return {
         ...auth,

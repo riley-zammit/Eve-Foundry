@@ -297,8 +297,8 @@ model AgentConnection {
     @@id([agentId, connectionId])
 }
 
-// A bot channel answers in one place on Foundry's bot for its platform: a Slack workspace, a
-// Discord server or DM, a Teams organization, or a Telegram chat. See src/channels.ts.
+// A bot channel answers in one place on Foundry's bot for its platform: a Discord server or DM, or
+// a Telegram chat. See src/channels.ts.
 model Channel {
     id                String    @id @default(cuid())
     factoryId         String

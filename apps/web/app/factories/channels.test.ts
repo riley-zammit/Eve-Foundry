@@ -42,7 +42,7 @@ afterEach(() => {
 
 describe("startChannelLink", () => {
     it("saves a new code for the channel", async () => {
-        const channel = await createChannel("slack");
+        const channel = await createChannel("discord");
 
         const linkCode = await startChannelLink(factoryId, channel.id);
 
@@ -61,13 +61,13 @@ describe("startChannelLink", () => {
         expect(linkCode.installUrl).toBe(`https://t.me/foundry_bot?start=${linkCode.code}`);
     });
 
-    it("links to where the deployment says to add its Slack app", async () => {
-        vi.stubEnv("SLACK_INSTALL_URL", "https://slack.com/oauth/v2/authorize?client_id=1");
-        const channel = await createChannel("slack");
+    it("links to where the deployment says to add its Discord bot", async () => {
+        vi.stubEnv("DISCORD_INSTALL_URL", "https://discord.com/oauth2/authorize?client_id=1");
+        const channel = await createChannel("discord");
 
         const linkCode = await startChannelLink(factoryId, channel.id);
 
-        expect(linkCode.installUrl).toBe("https://slack.com/oauth/v2/authorize?client_id=1");
+        expect(linkCode.installUrl).toBe("https://discord.com/oauth2/authorize?client_id=1");
     });
 
     it("refuses the web chat, which has no bot", async () => {
@@ -83,20 +83,20 @@ describe("startChannelLink", () => {
 
 describe("channelPlace", () => {
     it("reports where the channel answers", async () => {
-        const linked = await createChannel("slack", "T0123");
-        const unlinked = await createChannel("discord");
+        const linked = await createChannel("discord", "1100000000000000001");
+        const unlinked = await createChannel("telegram");
 
         const linkedPlace = await channelPlace(factoryId, linked.id);
         const unlinkedPlace = await channelPlace(factoryId, unlinked.id);
 
-        expect(linkedPlace).toBe("T0123");
+        expect(linkedPlace).toBe("1100000000000000001");
         expect(unlinkedPlace).toBeNull();
     });
 });
 
 describe("unlinkChannel", () => {
     it("clears the place and any code", async () => {
-        const channel = await createChannel("slack", "T0123");
+        const channel = await createChannel("discord", "1100000000000000001");
         await startChannelLink(factoryId, channel.id);
 
         await unlinkChannel(factoryId, channel.id);

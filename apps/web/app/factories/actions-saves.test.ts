@@ -182,8 +182,8 @@ describe("saveChannel", () => {
         return getDb().channel.create({
             data: {
                 factoryId: factoryA.id,
-                kind: "slack",
-                placeId: "T0123",
+                kind: "discord",
+                placeId: "1100000000000000001",
                 linkCode: "foundry-abcdefghjk",
                 linkCodeExpiresAt: new Date(Date.now() + 60_000),
             },
@@ -196,14 +196,14 @@ describe("saveChannel", () => {
 
         await saveChannel(factoryA.id, {
             id: channel.id,
-            kind: "discord",
+            kind: "telegram",
             enabled: true,
             y: 0,
             placeId: null,
         });
 
         const saved = await getDb().channel.findUniqueOrThrow({ where: { id: channel.id } });
-        expect(saved.kind).toBe("discord");
+        expect(saved.kind).toBe("telegram");
         expect(saved.placeId).toBeNull();
         expect(saved.linkCode).toBeNull();
     });
@@ -214,15 +214,15 @@ describe("saveChannel", () => {
 
         await saveChannel(factoryA.id, {
             id: channel.id,
-            kind: "slack",
+            kind: "discord",
             enabled: false,
             y: 40,
-            placeId: "T9999",
+            placeId: "1100000000000000009",
         });
 
         const saved = await getDb().channel.findUniqueOrThrow({ where: { id: channel.id } });
         expect(saved.enabled).toBe(false);
-        expect(saved.placeId).toBe("T0123");
+        expect(saved.placeId).toBe("1100000000000000001");
         expect(saved.linkCode).toBe("foundry-abcdefghjk");
     });
 });

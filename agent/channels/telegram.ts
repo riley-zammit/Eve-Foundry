@@ -8,7 +8,7 @@ const botUsername = process.env.TELEGRAM_BOT_USERNAME;
 
 export default telegramChannel({
     botUsername,
-    credentials: connectTelegramCredentials("telegram/foundry"),
+    credentials: connectTelegramCredentials("telegram/foundry-telegram"),
     async onMessage(ctx, message) {
         if (!isForBot(message)) {
             return null;
