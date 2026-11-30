@@ -5,6 +5,7 @@ import {
     CHANNEL_KINDS,
     DEFAULT_MODEL,
     FACTORY_HEADER,
+    headerKeys,
     isPluginId,
     ORCHESTRATOR_SLOT,
     PLUGINS,
@@ -36,6 +37,7 @@ import {
     saveAgent,
     saveChannel,
     saveConnection,
+    saveConnectionKey,
     saveFolders,
     savePluginSecret,
     saveSchedule,
@@ -206,6 +208,25 @@ export function FactoryBuilder({
             };
         });
         queueSave(`pluginSecret:${pluginId}:${name}`, () => savePluginSecret(factory.id, pluginId, name, value), 0);
+    }
+
+    // Like a plugin secret: only the name is kept in state, and null clears it.
+    function editConnectionKey(connectionId: string, name: string, value: string | null) {
+        setFactory((current) => ({
+            ...current,
+            connections: current.connections.map((connection) => {
+                if (connection.id !== connectionId) {
+                    return connection;
+                }
+                const otherKeys = connection.savedKeys.filter((key) => key !== name);
+                const savedKeys = value === null ? otherKeys : [...otherKeys, name];
+                return {
+                    ...connection,
+                    savedKeys,
+                };
+            }),
+        }));
+        queueSave(`connectionKey:${connectionId}:${name}`, () => saveConnectionKey(factory.id, connectionId, name, value), 0);
     }
 
     // Sign-ins aren't saved from here. The sign-in flow writes them, and this only mirrors them.
@@ -425,8 +446,19 @@ export function FactoryBuilder({
         setIsEditing(!fromCatalog);
     }
 
+    // A server a plugin's skills are written for. One that needs API keys opens, so they can be set.
+    function addPluginServer(server: PluginServer) {
+        const connection = createConnection(server);
+        if (headerKeys(server.headers).length > 0) {
+            select({
+                collection: "connections",
+                id: connection.id,
+            });
+        }
+    }
+
     // A catalog connector, or a server a plugin's skills are written for.
-    function createConnection(source?: Pick<CatalogConnector | PluginServer, "name" | "url" | "service">) {
+    function createConnection(source?: Pick<CatalogConnector | PluginServer, "name" | "url" | "service" | "headers">) {
         const takenNames = factory.connections.map((connection) => connection.name);
         const baseName = source ? toConnectionSlug(source.name) || "connection" : "new-connection";
         const connection = {
@@ -434,6 +466,8 @@ export function FactoryBuilder({
             name: uniqueName(baseName, takenNames, "-"),
             url: source?.url ?? "",
             service: source?.service ?? null,
+            headers: source?.headers ?? {},
+            savedKeys: [],
             signIn: null,
         };
         edit("connections", connection, 0);
@@ -912,8 +946,9 @@ export function FactoryBuilder({
                             onEditGate={editGate}
                             onDuplicateTool={duplicateTool}
                             onEditPluginSecret={editPluginSecret}
+                            onEditConnectionKey={editConnectionKey}
                             onRemovePlugin={removeCatalogPlugin}
-                            onAddPluginServer={(server) => void createConnection(server)}
+                            onAddPluginServer={addPluginServer}
                             onSignOut={signOut}
                             onChannelLinked={setChannelPlace}
                             onUnlinkChannel={unlink}

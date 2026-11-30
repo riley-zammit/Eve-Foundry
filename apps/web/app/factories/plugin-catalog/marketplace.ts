@@ -1,4 +1,4 @@
-import { isAllowedMcpUrl, isServiceId, toConnectionSlug, toSlug, type PluginServer, type PluginSkill } from "@foundry/factory";
+import { isAllowedMcpUrl, isServiceId, toConnectionSlug, toHeaderTemplates, toSlug, type PluginServer, type PluginSkill } from "@foundry/factory";
 
 // What the plugin catalog lists, and how a listing's files become a Foundry plugin. Plugins use
 // the Claude Code plugin format: skills in `<dir>/SKILL.md`, MCP servers in `.mcp.json`, plus
@@ -290,14 +290,15 @@ async function serverMap(files: PluginFiles, value: unknown): Promise<Record<str
 }
 
 // Only servers Foundry can reach: https, or no URL and a name that matches one of Foundry's
-// services, like "google calendar". Servers that run as a local program, or whose URL needs
-// settings filled in, are left out.
+// services, like "google calendar". Their headers come along, and each `${NAME}` in them becomes
+// an API key set on the connection. Servers that run as a local program, speak the old SSE
+// transport, or need settings filled into their URL are left out. architecture.md lists every
+// pattern under Connection patterns.
 function remoteServer(name: string, config: unknown): PluginServer | null {
-    if (!isRecord(config) || typeof config.command === "string" || config.type === "stdio") {
+    if (!isRecord(config) || typeof config.command === "string" || config.type === "stdio" || config.type === "sse") {
         return null;
     }
     const url = typeof config.url === "string" ? config.url.trim() : "";
-    const headers = isRecord(config.headers) ? Object.keys(config.headers) : [];
     if (url === "") {
         const service = toConnectionSlug(name);
         if (!isServiceId(service)) {
@@ -307,17 +308,18 @@ function remoteServer(name: string, config: unknown): PluginServer | null {
             name,
             url,
             service,
-            needsApiKey: false,
+            headers: {},
         };
     }
-    if (url.includes("${") || !isAllowedMcpUrl(url)) {
+    const headers = toHeaderTemplates(config.headers);
+    if (url.includes("${") || !isAllowedMcpUrl(url) || !headers) {
         return null;
     }
     return {
         name,
         url,
         service: null,
-        needsApiKey: headers.length > 0,
+        headers,
     };
 }
 

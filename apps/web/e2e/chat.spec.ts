@@ -40,6 +40,26 @@ test("the builder lists the mocked models and the chat replies with the orchestr
     await expect(reply).toContainText("web_search");
 });
 
+test("the chat renders a reply's markdown and opens its links in a new tab", async ({ context, page }) => {
+    const { userId } = await signInAs(context, "ada@example.com");
+    const factory = await seedFactory({
+        name: "Research",
+        ownerId: userId,
+    });
+
+    await page.goto(`/factories/${factory.id}`);
+    await page.getByRole("button", { name: "Chat", exact: true }).click();
+    const composer = page.getByPlaceholder("Message your factory…");
+    await composer.fill("say **Done.** Run `npm test`, then read [the docs](https://example.com/docs).");
+    await composer.press("Enter");
+
+    await expect(page.locator("strong", { hasText: "Done." })).toBeVisible();
+    await expect(page.locator("code", { hasText: "npm test" })).toBeVisible();
+    const link = page.getByRole("link", { name: "the docs" });
+    await expect(link).toHaveAttribute("href", "https://example.com/docs");
+    await expect(link).toHaveAttribute("target", "_blank");
+});
+
 test("a tool the agent calls can't reach a host the e2e server doesn't handle", async ({ context, page }) => {
     const { userId } = await signInAs(context, "ada@example.com");
     const factory = await seedFactory({

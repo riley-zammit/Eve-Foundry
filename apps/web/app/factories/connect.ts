@@ -8,22 +8,29 @@ export type McpToolList = {
     error?: string;
 };
 
-// Asks an MCP server for its tool names. A signed-in connection sends its token, but only to the
-// URL it signed in to, so an unsaved URL edit lists anonymously.
+// Asks an MCP server for its tool names. A connection sends its API keys and sign-in token, but
+// only to the URL it's saved with, so an unsaved URL edit lists anonymously.
 export async function listMcpTools(input: { factoryId: string; connectionId: string; url: string }): Promise<McpToolList> {
     await requireFactoryOwner(input.factoryId);
     if (!isAllowedMcpUrl(input.url)) {
         return { tools: [], error: "Needs a public https URL." };
     }
     const { listMcpServerTools, McpUnauthorizedError } = await import("@foundry/factory/mcp");
+    const { loadConnectionHeaders } = await import("@foundry/factory/secrets");
+    const { headers, keys, missing } = await loadConnectionHeaders(input);
+    if (missing.length > 0) {
+        return { tools: [], error: `Set ${missing.join(" and ")} to list this server's tools.` };
+    }
     try {
         const token = await signedInToken(input);
-        const serverTools = await listMcpServerTools(input.url, token);
+        const requestHeaders = token ? { ...headers, authorization: `Bearer ${token}` } : headers;
+        const serverTools = await listMcpServerTools(input.url, requestHeaders);
         const tools = serverTools.map((tool) => tool.name);
         return { tools };
     } catch (error) {
         if (error instanceof McpUnauthorizedError) {
-            return { tools: [], error: "Sign in to list this server's tools." };
+            const message = keys.length > 0 ? "The server turned down its API key. Check it, or sign in." : "Sign in to list this server's tools.";
+            return { tools: [], error: message };
         }
         const message = error instanceof Error ? error.message : "Couldn't list tools.";
         return { tools: [], error: message };

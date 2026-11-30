@@ -33,6 +33,7 @@
   },
   "devDependencies": {
     "@types/node": "26.x",
+    "just-bash": "^3.6.1",
     "msw": "^3.0.8",
     "typescript": "7.0.2",
     "vercel": "^68.0.0",

@@ -60,13 +60,18 @@ export async function mcpToolEntries(ctx: DynamicModelContext, factoryId: string
 async function listTools(factoryId: string, mcp: Mcp): Promise<{ tools: McpServerTool[] } | { error: string }> {
     const { listMcpServerTools, McpUnauthorizedError } = await import("@foundry/factory/mcp");
     try {
+        const { headers, keys } = await keyHeaders(factoryId, mcp);
         const token = await mcpToken(factoryId, mcp);
-        const tools = await listMcpServerTools(mcp.url, token);
-        return { tools };
-    } catch (error) {
-        if (error instanceof McpUnauthorizedError) {
-            return { error: signedOutMessage(mcp) };
+        try {
+            const tools = await listMcpServerTools(mcp.url, withToken(headers, token));
+            return { tools };
+        } catch (error) {
+            if (error instanceof McpUnauthorizedError) {
+                return { error: refusedMessage(mcp, keys) };
+            }
+            throw error;
         }
+    } catch (error) {
         const message = error instanceof Error ? error.message : "Its tools couldn't be listed.";
         return { error: message };
     }
@@ -175,28 +180,58 @@ function parseJson(text: string): unknown {
 // A rejected token gets one retry with a fresh one, as eve's connections did.
 async function callWithSignIn(factoryId: string, mcp: Mcp, toolName: string, input: Record<string, unknown>, signal: AbortSignal) {
     const { callMcpServerTool, McpUnauthorizedError } = await import("@foundry/factory/mcp");
+    const { headers, keys } = await keyHeaders(factoryId, mcp);
     const token = await mcpToken(factoryId, mcp);
     try {
-        return await callMcpServerTool(mcp.url, token, toolName, input, signal);
+        return await callMcpServerTool(mcp.url, withToken(headers, token), toolName, input, signal);
     } catch (error) {
         if (!(error instanceof McpUnauthorizedError)) {
             throw error;
         }
         if (!token) {
-            throw new Error(signedOutMessage(mcp));
+            throw new Error(refusedMessage(mcp, keys));
         }
     }
     const { forgetConnectionToken } = await import("@foundry/factory/auth");
     await forgetConnectionToken(factoryId, mcp.id).catch(() => undefined);
     const freshToken = await mcpToken(factoryId, mcp);
     try {
-        return await callMcpServerTool(mcp.url, freshToken, toolName, input, signal);
+        return await callMcpServerTool(mcp.url, withToken(headers, freshToken), toolName, input, signal);
     } catch (error) {
         if (error instanceof McpUnauthorizedError) {
             throw new Error(signedOutMessage(mcp));
         }
         throw error;
     }
+}
+
+// The connection's own headers, with its API keys filled in. Read for each request, like tokens,
+// and never memoized.
+async function keyHeaders(factoryId: string, mcp: Mcp) {
+    const { loadConnectionHeaders } = await import("@foundry/factory/secrets");
+    const { headers, keys, missing } = await loadConnectionHeaders({
+        factoryId,
+        connectionId: mcp.id,
+        url: mcp.url,
+    });
+    if (missing.length > 0) {
+        throw new Error(`${mcp.name} needs ${missing.join(" and ")}. Someone needs to set it on the connection in the Foundry builder.`);
+    }
+    return {
+        headers,
+        keys,
+    };
+}
+
+// A sign-in's token replaces any authorization header the connection sends.
+function withToken(headers: Record<string, string>, token: string | undefined) {
+    if (!token) {
+        return headers;
+    }
+    return {
+        ...headers,
+        authorization: `Bearer ${token}`,
+    };
 }
 
 // Tokens come from the builder's sign-in (@foundry/factory/auth), read for each call and only
@@ -225,6 +260,14 @@ async function mcpToken(factoryId: string, mcp: Mcp) {
 // Nobody can sign in from a chat, so the model says so.
 function signedOutMessage(mcp: Mcp) {
     return `${mcp.name} needs a sign-in. Someone needs to sign in to it from the connection in the Foundry builder.`;
+}
+
+// The server turned down a request that had no token.
+function refusedMessage(mcp: Mcp, keys: string[]) {
+    if (keys.length === 0) {
+        return signedOutMessage(mcp);
+    }
+    return `${mcp.name} turned down its API key. Someone needs to check ${keys.join(" and ")} on the connection in the Foundry builder.`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

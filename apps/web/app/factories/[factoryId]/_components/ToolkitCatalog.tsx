@@ -13,8 +13,8 @@ const AUTH_LABELS: Record<CatalogAuth, { label: string; className: string; note:
     },
     "api-key": {
         label: "API key",
-        className: "border-red-900 text-red-300",
-        note: "API keys aren't supported yet.",
+        className: "border-amber-800 text-amber-300",
+        note: "Set its API key from the inspector after connecting.",
     },
     none: {
         label: "Public",
@@ -197,7 +197,7 @@ function CatalogDialog({
                                         {connector && auth && (
                                             <button
                                                 type="button"
-                                                disabled={isConnected || connector.auth === "api-key"}
+                                                disabled={isConnected}
                                                 onClick={() => onConnect(connector)}
                                                 title={auth.note}
                                                 className="rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500"

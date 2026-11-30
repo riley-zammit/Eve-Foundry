@@ -3,6 +3,7 @@
 import {
     CHANNEL_KINDS,
     DEFAULT_MODEL,
+    headerKeys,
     isPluginId,
     type InstalledPluginData,
     isPrebuiltTool,
@@ -16,6 +17,7 @@ import {
     reservedToolNames,
     STARTER_PLUGINS,
     toConnectionSlug,
+    toHeaderTemplates,
     toSlug,
     type AgentData,
     type ChannelData,
@@ -28,7 +30,7 @@ import {
 } from "@foundry/factory";
 import { signOut } from "@foundry/factory/auth";
 import { attachablePluginIds, getDb, installPlugin, uninstallPlugin } from "@foundry/factory/db";
-import { deletePluginSecret, storePluginSecret } from "@foundry/factory/secrets";
+import { deleteConnectionSecrets, deletePluginSecret, storeConnectionSecret, storePluginSecret } from "@foundry/factory/secrets";
 import { redirect } from "next/navigation";
 import { requireFactoryOwner, requireUser } from "../account";
 import { listCatalogPlugins, loadPluginContents } from "./plugin-catalog";
@@ -189,9 +191,13 @@ export async function saveConnection(factoryId: string, connection: ConnectionDa
         name: toConnectionSlug(connection.name) || "connection",
         url: service ? "" : connection.url.trim(),
     };
+    // Tokens and API keys only ever go to the URL they were set for.
     if (saved && saved.url !== fields.url) {
         await signOut(factoryId, connection.id);
+        await deleteConnectionSecrets(factoryId, connection.id);
     }
+    // Only a new connection takes headers, from the listing it was added from.
+    const headers = service ? {} : toHeaderTemplates(connection.headers) ?? {};
     await getDb().connection.upsert({
         where: {
             id: connection.id,
@@ -202,6 +208,7 @@ export async function saveConnection(factoryId: string, connection: ConnectionDa
             id: connection.id,
             factoryId,
             service,
+            headers,
         },
         update: fields,
     });
@@ -374,7 +381,9 @@ export async function deleteItem(factoryId: string, collection: "agents" | "skil
 export type AddPluginResult = { plugin: InstalledPluginData } | { error: string };
 
 // Copies a catalog plugin's skills into the factory. The listing is looked up here, so only the
-// catalog's plugins can be added. Adding one again picks up its latest skills.
+// catalog's plugins can be added. Adding one again picks up its latest skills. Any plugin can be
+// added: its servers' API keys are set on their connections afterwards, and what Foundry can't
+// use is listed under `leftOut`.
 export async function addPlugin(factoryId: string, catalogId: string): Promise<AddPluginResult> {
     await requireFactoryOwner(factoryId);
     const catalog = await listCatalogPlugins();
@@ -387,15 +396,6 @@ export async function addPlugin(factoryId: string, catalogId: string): Promise<A
         contents = await loadPluginContents(listing);
     } catch (error) {
         return { error: error instanceof Error ? error.message : "Couldn't read this plugin." };
-    }
-    // A server that needs an API key can't connect yet, so a plugin with only those does nothing.
-    const canConnect = contents.servers.some((server) => !server.needsApiKey);
-    if (contents.skills.length === 0 && !canConnect) {
-        if (contents.servers.length > 0) {
-            return { error: `${listing.title} needs an API key, which Foundry can't send yet.` };
-        }
-        const leftOut = contents.leftOut.length > 0 ? ` It only has ${contents.leftOut.join(", ")}.` : "";
-        return { error: `${listing.title} has nothing Foundry can use yet.${leftOut}` };
     }
     const plugin = await installPlugin(factoryId, {
         sourceId: listing.id,
@@ -437,6 +437,33 @@ export async function savePluginSecret(factoryId: string, pluginId: string, name
         throw new Error(`${name} is too long.`);
     }
     await storePluginSecret(factoryId, pluginId, name, trimmed);
+}
+
+// Sets one API key a connection's headers need, or clears it with null. Like a plugin secret, the
+// value is encrypted, and nothing sends it back to the builder.
+export async function saveConnectionKey(factoryId: string, connectionId: string, name: string, value: string | null) {
+    await requireFactoryOwner(factoryId);
+    const connection = await getDb().connection.findFirst({
+        where: {
+            id: connectionId,
+            factoryId,
+        },
+        select: { headers: true },
+    });
+    const templates = toHeaderTemplates(connection?.headers) ?? {};
+    if (!headerKeys(templates).includes(name)) {
+        throw new Error(`This connection doesn't use ${name}.`);
+    }
+    const trimmed = value?.trim() ?? "";
+    if (!trimmed) {
+        await deleteConnectionSecrets(factoryId, connectionId, name);
+        return;
+    }
+    // It's sent in a header, which only takes printable ASCII.
+    if (trimmed.length > MAX_SECRET_LENGTH || !/^[\x20-\x7E]+$/.test(trimmed)) {
+        throw new Error(`${name} can't be sent in a header.`);
+    }
+    await storeConnectionSecret(factoryId, connectionId, name, trimmed);
 }
 
 // Both gates off deletes the row, so a factory with no approvals stores nothing.

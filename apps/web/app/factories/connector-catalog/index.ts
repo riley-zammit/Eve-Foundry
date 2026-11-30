@@ -1,4 +1,4 @@
-import type { ServiceId } from "@foundry/factory";
+import type { HeaderTemplates, ServiceId } from "@foundry/factory";
 import { nameKey } from "../plugin-catalog/marketplace";
 import { loadClawHubConnectors } from "./clawhub";
 import { serviceConnectors } from "./services";
@@ -19,6 +19,8 @@ export type CatalogConnector = {
     // The MCP server's URL. Empty for one of Foundry's services.
     url: string;
     service: ServiceId | null;
+    // Copied to the connection. Each `${NAME}` in them is an API key set after it's added.
+    headers: HeaderTemplates;
     auth: CatalogAuth;
     // A page about the service. For ClawHub's, its listing, which ClawHub asks us to link back to.
     detailsUrl: string | null;

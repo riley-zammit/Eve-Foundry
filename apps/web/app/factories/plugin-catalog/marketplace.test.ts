@@ -390,7 +390,7 @@ describe("pluginContents", () => {
         expect(contents.leftOut).toEqual(["1 skill too large to copy"]);
     });
 
-    it("keeps the MCP servers Foundry can reach", async () => {
+    it("keeps the MCP servers Foundry can reach, with their headers", async () => {
         const mcp = {
             mcpServers: {
                 hubspot: {
@@ -409,6 +409,20 @@ describe("pluginContents", () => {
                     type: "http",
                     url: "https://api.githubcopilot.com/mcp/",
                     headers: { Authorization: "Bearer ${GITHUB_TOKEN}" },
+                },
+                posthog: {
+                    type: "http",
+                    url: "https://mcp.posthog.com/mcp",
+                    headers: { "x-posthog-mcp-consumer": "plugin" },
+                },
+                "needs-settings": {
+                    type: "http",
+                    url: "https://mcp.example.com/mcp",
+                    headers: { "x-region": "${user_config.region}" },
+                },
+                "old-transport": {
+                    type: "sse",
+                    url: "https://mcp.example.com/sse",
                 },
                 local: {
                     command: "npx",
@@ -433,22 +447,28 @@ describe("pluginContents", () => {
                 name: "hubspot",
                 url: "https://mcp.hubspot.com/anthropic",
                 service: null,
-                needsApiKey: false,
+                headers: {},
             },
             {
                 name: "google calendar",
                 url: "",
                 service: "google-calendar",
-                needsApiKey: false,
+                headers: {},
             },
             {
                 name: "github",
                 url: "https://api.githubcopilot.com/mcp/",
                 service: null,
-                needsApiKey: true,
+                headers: { authorization: "Bearer ${GITHUB_TOKEN}" },
+            },
+            {
+                name: "posthog",
+                url: "https://mcp.posthog.com/mcp",
+                service: null,
+                headers: { "x-posthog-mcp-consumer": "plugin" },
             },
         ]);
-        expect(contents.leftOut).toEqual(["4 MCP servers Foundry can't reach"]);
+        expect(contents.leftOut).toEqual(["6 MCP servers Foundry can't reach"]);
     });
 
     it("reads servers from the marketplace entry and the manifest before .mcp.json", async () => {

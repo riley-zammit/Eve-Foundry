@@ -1,8 +1,10 @@
 "use client";
 
-import { openInteractions, signInEnding, type Interaction } from "eve/events";
+import { activeTurn, openInteractions, signInEnding, type Interaction } from "eve/events";
 import type { UseEveAgentReturn } from "eve/react";
 import { useState, type FormEvent } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 // A test chat against the shared eve agent, running this factory.
 // The session lives in the builder so the canvas can follow the same turn.
@@ -11,6 +13,8 @@ import { useState, type FormEvent } from "react";
 export function FactoryChat({ agent, onClose }: { agent: UseEveAgentReturn; onClose: () => void }) {
     const [draft, setDraft] = useState("");
     const isResuming = agent.status === "resuming";
+    // Not agent.status: a turn waiting on a person is idle, but it's still open and can be stopped.
+    const isTurnOpen = activeTurn(agent.view) !== undefined;
     const pending = openInteractions(agent.view).filter((item) => item.request.kind !== "sign-in" && item.answer === undefined);
     const signIns = openInteractions(agent.view, { kind: "sign-in" }).filter((item) => item.status === "open");
 
@@ -58,8 +62,27 @@ export function FactoryChat({ agent, onClose }: { agent: UseEveAgentReturn; onCl
                         className={message.role === "user" ? "self-end rounded-lg bg-zinc-800 px-3 py-2 text-sm" : "text-sm"}
                     >
                         {message.parts.map((part, index) => {
-                            if (part.type === "text") {
+                            if (part.type === "text" && message.role === "user") {
                                 return <p key={part.id ?? index} className="whitespace-pre-wrap">{part.text}</p>;
+                            }
+                            // Links open in a new tab, so following one doesn't leave the builder.
+                            if (part.type === "text") {
+                                return (
+                                    <div key={part.id ?? index} className="markdown">
+                                        <Markdown
+                                            remarkPlugins={[remarkGfm]}
+                                            components={{
+                                                a: ({ href, children }) => (
+                                                    <a href={href} target="_blank" rel="noreferrer">
+                                                        {children}
+                                                    </a>
+                                                ),
+                                            }}
+                                        >
+                                            {part.text}
+                                        </Markdown>
+                                    </div>
+                                );
                             }
                             if (part.type === "tool") {
                                 return (
@@ -91,14 +114,23 @@ export function FactoryChat({ agent, onClose }: { agent: UseEveAgentReturn; onCl
                     ))}
                 </div>
             )}
-            <form onSubmit={onSubmit} className="border-t border-zinc-800 p-3">
+            <form onSubmit={onSubmit} className="flex gap-2 border-t border-zinc-800 p-3">
                 <input
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
                     disabled={isResuming}
                     placeholder="Message your factory…"
-                    className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-zinc-500"
+                    className="min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-zinc-500"
                 />
+                {isTurnOpen && (
+                    <button
+                        type="button"
+                        onClick={() => void agent.cancel()}
+                        className="rounded-md border border-zinc-700 px-3 py-2 text-sm text-zinc-200 hover:border-zinc-500"
+                    >
+                        Stop
+                    </button>
+                )}
             </form>
         </aside>
     );

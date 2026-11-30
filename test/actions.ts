@@ -92,6 +92,10 @@ export async function rowsOf(factoryId: string) {
         where: { connection: { factoryId } },
         orderBy: { connectionId: "asc" },
     });
+    const connectionSecrets = await db.connectionSecret.findMany({
+        where: { connection: { factoryId } },
+        orderBy: [{ connectionId: "asc" }, { name: "asc" }],
+    });
     return {
         factory,
         agents,
@@ -107,5 +111,6 @@ export async function rowsOf(factoryId: string) {
         agentTools,
         agentConnections,
         credentials,
+        connectionSecrets,
     };
 }

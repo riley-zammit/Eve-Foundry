@@ -1,6 +1,7 @@
 // A small Streamable HTTP MCP client, opening one session per operation. The builder lists a
 // server's tools with it, and the agent lists and calls them. Callers check the URL with
-// isAllowedMcpUrl first.
+// isAllowedMcpUrl first, and pass the connection's headers: its own, with API keys filled in, and
+// the sign-in's token.
 
 const PROTOCOL_VERSION = "2025-03-26";
 const REQUEST_TIMEOUT_MS = 8000;
@@ -21,10 +22,10 @@ export type McpCallResult = {
     isError: boolean;
 };
 
-// The server wants a sign-in, or rejected the token it got.
+// The server wants a sign-in or an API key, or rejected the one it got.
 export class McpUnauthorizedError extends Error {
     constructor() {
-        super("The MCP server needs a sign-in.");
+        super("The MCP server needs a sign-in or an API key.");
         this.name = "McpUnauthorizedError";
     }
 }
@@ -36,9 +37,9 @@ type Session = {
 
 type Message = Record<string, unknown>;
 
-export async function listMcpServerTools(url: string, token: string | undefined): Promise<McpServerTool[]> {
+export async function listMcpServerTools(url: string, headers: Record<string, string>): Promise<McpServerTool[]> {
     const signal = AbortSignal.timeout(LIST_TIMEOUT_MS);
-    const session = await openSession(url, token, signal);
+    const session = await openSession(url, headers, signal);
     const tools: McpServerTool[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_TOOL_PAGES; page++) {
@@ -57,8 +58,8 @@ export async function listMcpServerTools(url: string, token: string | undefined)
     return tools;
 }
 
-export async function callMcpServerTool(url: string, token: string | undefined, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<McpCallResult> {
-    const session = await openSession(url, token, signal);
+export async function callMcpServerTool(url: string, headers: Record<string, string>, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<McpCallResult> {
+    const session = await openSession(url, headers, signal);
     const result = await request(session, 2, "tools/call", {
         name,
         arguments: args,
@@ -71,14 +72,12 @@ export async function callMcpServerTool(url: string, token: string | undefined, 
 }
 
 // initialize, then the initialized notification. Later requests carry the session id it returns.
-async function openSession(url: string, token: string | undefined, signal: AbortSignal): Promise<Session> {
-    const headers: Record<string, string> = {
+async function openSession(url: string, connectionHeaders: Record<string, string>, signal: AbortSignal): Promise<Session> {
+    const headers = {
+        ...connectionHeaders,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
     };
-    if (token) {
-        headers.authorization = `Bearer ${token}`;
-    }
     const initialize = await post(url, headers, {
         jsonrpc: "2.0",
         id: 1,

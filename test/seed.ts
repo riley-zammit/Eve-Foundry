@@ -1,6 +1,6 @@
 import { DEFAULT_MODEL, ORCHESTRATOR_SLOT, SUBAGENT_SLOTS } from "@foundry/factory";
 import { getDb } from "@foundry/factory/db";
-import { encryptSecret } from "@foundry/factory/secrets";
+import { encryptSecret, storeConnectionSecret } from "@foundry/factory/secrets";
 
 // What to attach to an agent, by library name. Plugins are listed by id.
 type SeedAttach = {
@@ -16,8 +16,9 @@ type SeedFactoryInput = {
     ownerId: string;
     skills?: { name: string; description?: string; content?: string }[];
     tools?: { name: string; template: string; description?: string; model?: string }[];
-    // `signedIn` saves a credential for the connection's URL, as a finished sign-in does.
-    connections?: { name: string; url: string; service?: string; signedIn?: boolean }[];
+    // `signedIn` saves a credential for the connection's URL, as a finished sign-in does. `keys`
+    // saves API keys for placeholders in `headers`, as the builder does.
+    connections?: { name: string; url: string; service?: string; headers?: Record<string, string>; keys?: Record<string, string>; signedIn?: boolean }[];
     // Given slots 1, 2, 3 in order.
     subagents?: { name: string; model?: string; description?: string; attach?: SeedAttach }[];
     orchestratorAttach?: SeedAttach;
@@ -83,9 +84,13 @@ export async function seedFactory(input: SeedFactoryInput) {
                 name: connection.name,
                 url: connection.url,
                 service: connection.service ?? null,
+                headers: connection.headers ?? {},
             },
         });
         connections[connection.name] = row.id;
+        for (const [name, value] of Object.entries(connection.keys ?? {})) {
+            await storeConnectionSecret(factoryId, row.id, name, value);
+        }
         if (connection.signedIn) {
             await saveSignIn(factoryId, row.id, connection.url);
         }

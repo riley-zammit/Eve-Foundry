@@ -8,6 +8,7 @@ import {
     isServiceId,
     isSignInMethod,
     parseFolders,
+    toHeaderTemplates,
     toolGate,
     type AgentConfig,
     type FactoryData,
@@ -85,7 +86,7 @@ export async function getFactory(factoryId: string, ownerId: string): Promise<Fa
             skills: byCreation,
             connections: {
                 ...byCreation,
-                // Status only: the tokens stay out of the builder.
+                // Status only: the tokens and API keys stay out of the builder.
                 include: {
                     credential: {
                         select: {
@@ -95,6 +96,7 @@ export async function getFactory(factoryId: string, ownerId: string): Promise<Fa
                             needsReconnect: true,
                         },
                     },
+                    secrets: { select: { name: true } },
                 },
             },
             channels: byCreation,
@@ -130,11 +132,13 @@ export async function getFactory(factoryId: string, ownerId: string): Promise<Fa
         description,
         content,
     }));
-    const connections = factory.connections.map(({ id, name, url, service, credential }) => ({
+    const connections = factory.connections.map(({ id, name, url, service, headers, credential, secrets }) => ({
         id,
         name,
         url,
         service: service && isServiceId(service) ? service : null,
+        headers: toHeaderTemplates(headers) ?? {},
+        savedKeys: secrets.map((secret) => secret.name),
         signIn: signInStatus(url, credential),
     }));
     const channels = factory.channels.map(({ id, kind, enabled, y, placeId }) => ({
@@ -287,7 +291,7 @@ function parsePluginServers(value: unknown): PluginServer[] {
     if (!Array.isArray(value)) {
         return [];
     }
-    const wellFormed = value.filter((server) => typeof server?.name === "string" && typeof server.url === "string" && typeof server.needsApiKey === "boolean");
+    const wellFormed = value.filter((server) => typeof server?.name === "string" && typeof server.url === "string" && toHeaderTemplates(server.headers) !== null);
     // A service that left Foundry drops out.
     return wellFormed.filter((server) => server.service === null || isServiceId(server.service));
 }

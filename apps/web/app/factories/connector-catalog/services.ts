@@ -16,6 +16,7 @@ export function serviceConnectors(): CatalogConnector[] {
             icon: `/service-icons/${service}.svg`,
             url: "",
             service,
+            headers: {},
             auth: "oauth",
             detailsUrl: null,
         };

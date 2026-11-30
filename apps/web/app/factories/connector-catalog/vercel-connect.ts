@@ -28,6 +28,7 @@ export function connectConnectors(): CatalogConnector[] {
         icon: service.iconHash ? `/connector-icons/${service.iconHash}` : null,
         url: service.url,
         service: null,
+        headers: {},
         auth: "oauth",
         detailsUrl: service.website,
     }));

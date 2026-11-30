@@ -51,6 +51,8 @@ const ACTION_CALLS: Record<string, (seed: Seed) => Promise<unknown>> = {
         name: "docs",
         url: "https://example.com/other-mcp",
         service: null,
+        headers: {},
+        savedKeys: [],
         signIn: null,
     }),
     saveTool: (seed) => actions.saveTool(seed.factoryId, {
@@ -87,6 +89,7 @@ const ACTION_CALLS: Record<string, (seed: Seed) => Promise<unknown>> = {
     addPlugin: (seed) => actions.addPlugin(seed.factoryId, "claude-plugins-official/sentry"),
     removePlugin: (seed) => actions.removePlugin(seed.factoryId, "plugin"),
     savePluginSecret: (seed) => actions.savePluginSecret(seed.factoryId, "browser", "API_TOKEN", "secret"),
+    saveConnectionKey: (seed) => actions.saveConnectionKey(seed.factoryId, seed.connectionId, "DOCS_TOKEN", "secret"),
     saveToolGate: (seed) => actions.saveToolGate(seed.factoryId, seed.toolId, {
         run: "never",
         result: "never",
@@ -126,6 +129,7 @@ async function seedFactory(ownerId: string): Promise<Seed> {
                 create: {
                     name: "docs",
                     url: "https://example.com/mcp",
+                    headers: { authorization: "Bearer ${DOCS_TOKEN}" },
                     credential: {
                         create: {
                             method: "client-metadata",

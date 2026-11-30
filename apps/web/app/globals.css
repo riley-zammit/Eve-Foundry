@@ -24,3 +24,61 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* The chat's agent replies, rendered from markdown. Tailwind's reset strips the styles markdown needs. */
+.markdown > * + * {
+    @apply mt-2;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+    @apply font-semibold text-zinc-50;
+}
+.markdown > * + :is(h1, h2, h3, h4) {
+    @apply mt-4;
+}
+.markdown h1 {
+    @apply text-xl;
+}
+.markdown h2 {
+    @apply text-lg;
+}
+.markdown h3 {
+    @apply text-base;
+}
+.markdown ul {
+    @apply list-disc pl-5;
+}
+.markdown ol {
+    @apply list-decimal pl-5;
+}
+.markdown li > ul,
+.markdown li > ol {
+    @apply mt-1;
+}
+.markdown a {
+    @apply text-sky-300 underline hover:text-sky-200;
+}
+.markdown code {
+    @apply rounded bg-zinc-800 px-1 font-mono text-xs;
+}
+.markdown pre {
+    @apply overflow-x-auto rounded bg-zinc-900 p-2;
+}
+.markdown pre code {
+    @apply bg-transparent p-0;
+}
+.markdown blockquote {
+    @apply border-l-2 border-zinc-700 pl-3 text-zinc-400;
+}
+.markdown table {
+    @apply border-collapse text-xs;
+}
+.markdown th,
+.markdown td {
+    @apply border border-zinc-800 px-2 py-1 text-left;
+}
+.markdown hr {
+    @apply border-zinc-800;
+}

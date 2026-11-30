@@ -14,6 +14,7 @@ function connector(title: string, overrides: Partial<CatalogConnector> = {}): Ca
         icon: `/connector-icons/${name}`,
         url: `https://mcp.${name}.example/mcp`,
         service: null,
+        headers: {},
         auth: "oauth",
         detailsUrl: null,
         ...overrides,

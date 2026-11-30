@@ -213,7 +213,8 @@ model Skill {
 }
 
 // An MCP server, or a service Foundry runs itself (src/services.ts). A connection that needs
-// sign-in has a ConnectionCredential once someone signs in.
+// sign-in has a ConnectionCredential once someone signs in, and one that needs API keys has a
+// ConnectionSecret for each key that's set.
 model Connection {
     id         String                @id @default(cuid())
     factoryId  String
@@ -223,11 +224,28 @@ model Connection {
     url        String                @default("")
     // A service id such as `gmail`, set when the connection is created. Null for an MCP server.
     service    String?
+    // HeaderTemplates (src/index.ts), from the listing it was added from. Set when the connection
+    // is created, and never changed.
+    headers    Json                  @default("{}")
     createdAt  DateTime              @default(now())
     agents     AgentConnection[]
     credential ConnectionCredential?
+    secrets    ConnectionSecret[]
 
     @@unique([factoryId, name])
+}
+
+// One API key a connection's headers need, AES-256-GCM (src/secrets.ts). Write-only from the
+// builder. Changing the connection's URL deletes them, so a key is never sent anywhere else.
+model ConnectionSecret {
+    connectionId String
+    connection   Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+    // The placeholder's name, like GITHUB_PERSONAL_ACCESS_TOKEN.
+    name         String
+    encrypted    String
+    updatedAt    DateTime   @updatedAt
+
+    @@id([connectionId, name])
 }
 
 // A connection's sign-in, made in the builder (src/auth). It belongs to the factory's connection,

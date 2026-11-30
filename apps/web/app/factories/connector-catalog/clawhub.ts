@@ -1,4 +1,4 @@
-import { isAllowedMcpUrl } from "@foundry/factory";
+import { headerKeys, isAllowedMcpUrl, toHeaderTemplates } from "@foundry/factory";
 import { cacheLife } from "next/cache";
 import type { CatalogConnector } from ".";
 
@@ -84,9 +84,13 @@ async function packageConnectors(pkg: CatalogPackage): Promise<CatalogConnector[
     const servers = Object.entries(manifest.mcpServers ?? {});
     const connectors: CatalogConnector[] = [];
     for (const [serverName, server] of servers) {
-        // A server that reads a token from a header, like PostHog's, needs an API key even when
-        // its manifest declares no auth.
-        const auth = server.headers ? "api-key" : server.auth ?? "none";
+        const headers = toHeaderTemplates(server.headers);
+        if (!headers) {
+            continue;
+        }
+        // A server that reads a key from a header, like PostHog's, needs an API key even when its
+        // manifest declares no auth.
+        const auth = headerKeys(headers).length > 0 ? "api-key" : server.auth ?? "none";
         if (typeof server.url !== "string" || !isAllowedMcpUrl(server.url) || !isCatalogAuth(auth)) {
             continue;
         }
@@ -99,6 +103,7 @@ async function packageConnectors(pkg: CatalogPackage): Promise<CatalogConnector[
             icon: iconPath(pkg.icon),
             url: server.url,
             service: null,
+            headers,
             auth,
             detailsUrl: `${CLAWHUB}/plugins/${encodeURIComponent(pkg.name)}`,
         });

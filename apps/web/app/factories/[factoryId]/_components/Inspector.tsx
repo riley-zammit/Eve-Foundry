@@ -4,6 +4,7 @@ import {
     BOT_CHANNEL_PLACES,
     CHANNEL_KINDS,
     cliToolSpec,
+    headerKeys,
     isAllowedMcpUrl,
     isBotChannelKind,
     isPluginId,
@@ -22,8 +23,8 @@ import {
     type ChannelData,
     type ConnectionData,
     type FactoryData,
+    type HeaderTemplates,
     type InstalledPluginData,
-    type PluginEnvVar,
     type PluginServer,
     type PluginSkill,
     type ResultApproval,
@@ -56,6 +57,7 @@ type InspectorProps = {
     onEditGate: (toolKey: string, gate: ToolGate) => void;
     onDuplicateTool: (toolId: string) => void;
     onEditPluginSecret: (pluginId: string, name: string, value: string | null) => void;
+    onEditConnectionKey: (connectionId: string, name: string, value: string | null) => void;
     onRemovePlugin: (pluginId: string) => void;
     onAddPluginServer: (server: PluginServer) => void;
     onSignOut: (connectionId: string) => void;
@@ -492,9 +494,10 @@ function PluginForm({ pluginId, factory, onSelect, onEditPluginSecret, ...props 
                     <span className="text-xs font-medium text-zinc-400">Environment</span>
                     <span className="text-xs text-zinc-500">Stored encrypted for this factory. Only this plugin&apos;s tools read them, while they run, so schedules work too. Values can be replaced but never shown again.</span>
                     {plugin.env.map((envVar) => (
-                        <PluginEnvField
+                        <SecretField
                             key={envVar.name}
-                            envVar={envVar}
+                            name={envVar.name}
+                            description={envVar.description}
                             isSet={setNames.includes(envVar.name)}
                             onSave={(value) => onEditPluginSecret(pluginId, envVar.name, value)}
                         />
@@ -600,19 +603,20 @@ function InstalledPluginForm({
                 <div className="flex flex-col gap-1">
                     <span className="text-xs font-medium text-zinc-400">Connections it&apos;s written for</span>
                     <div className="flex flex-col gap-1">
-                        <span className="text-xs text-zinc-500">Its skills call these servers&apos; tools. Add the ones you use, then attach them to the same agents.</span>
+                        <span className="text-xs text-zinc-500">Its skills call these servers&apos; tools. Add the ones you use, then attach them to the same agents. A server that needs an API key takes it on its connection.</span>
                         {plugin.servers.map((server) => {
                             const isAdded = factory.connections.some((connection) => (server.service ? connection.service === server.service : connection.url === server.url));
                             const where = server.service ? SERVICES[server.service].title : server.url;
+                            const needsKey = headerKeys(server.headers).length > 0;
                             return (
                                 <div key={server.name} className="flex items-center gap-2 rounded-md border border-zinc-800 px-2 py-1.5">
                                     <div className="flex min-w-0 flex-1 flex-col">
                                         <span className="truncate text-sm text-zinc-100">{server.name}</span>
-                                        <span className="truncate text-xs text-zinc-500">{server.needsApiKey ? "Needs an API key, which Foundry can't send yet." : where}</span>
+                                        <span className="truncate text-xs text-zinc-500">{needsKey ? `${where} · needs an API key` : where}</span>
                                     </div>
                                     <button
                                         type="button"
-                                        disabled={isAdded || server.needsApiKey}
+                                        disabled={isAdded}
                                         onClick={() => onAddPluginServer(server)}
                                         className="shrink-0 rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-200 hover:border-zinc-500 disabled:border-zinc-800 disabled:text-zinc-600"
                                     >
@@ -656,8 +660,9 @@ function PluginSkills({ skills }: { skills: PluginSkill[] }) {
     );
 }
 
-// Write-only: the value never comes back from the server, so the field only ever replaces it.
-function PluginEnvField({ envVar, isSet, onSave }: { envVar: PluginEnvVar; isSet: boolean; onSave: (value: string | null) => void }) {
+// A plugin's env var or a connection's API key. Write-only: the value never comes back from the
+// server, so the field only ever replaces it.
+function SecretField({ name, description, isSet, onSave }: { name: string; description: string; isSet: boolean; onSave: (value: string | null) => void }) {
     const [draft, setDraft] = useState("");
     const value = draft.trim();
 
@@ -669,10 +674,10 @@ function PluginEnvField({ envVar, isSet, onSave }: { envVar: PluginEnvVar; isSet
     return (
         <div className="flex flex-col gap-1.5 rounded-md border border-zinc-800 px-2 py-1.5">
             <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-sm text-zinc-100">{envVar.name}</span>
+                <span className="font-mono text-sm text-zinc-100">{name}</span>
                 <span className={`text-xs ${isSet ? "text-zinc-400" : "text-amber-400"}`}>{isSet ? "Set" : "Not set"}</span>
             </div>
-            <span className="text-xs text-zinc-500">{envVar.description}</span>
+            <span className="text-xs text-zinc-500">{description}</span>
             <div className="flex gap-1">
                 <input
                     type="password"
@@ -803,11 +808,12 @@ function SkillEditor({
     );
 }
 
-function ConnectionForm({ connection, factory, onEdit, onRemove, onSelect, onSignOut, isEditing, onEditingChange }: InspectorProps & { connection: ConnectionData }) {
+function ConnectionForm({ connection, factory, onEdit, onEditConnectionKey, onRemove, onSelect, onSignOut, isEditing, onEditingChange }: InspectorProps & { connection: ConnectionData }) {
     const otherConnections = factory.connections.filter((item) => item.id !== connection.id);
     const takenNames = otherConnections.map((item) => item.name);
     const service = connection.service ? SERVICES[connection.service] : null;
     const isUrlAllowed = isAllowedMcpUrl(connection.url);
+    const keys = headerKeys(connection.headers);
     const detail = service ? `${service.title}, built into Foundry. Drag it, or one of its tools, onto an agent.` : "An MCP server. Drag it, or one of its tools, onto an agent.";
 
     return (
@@ -830,6 +836,21 @@ function ConnectionForm({ connection, factory, onEdit, onRemove, onSelect, onSig
                     {!isUrlAllowed && <span className="text-xs text-amber-400">Needs a public https URL. Agents skip it until then.</span>}
                 </ReadOnly>
             )}
+            {keys.length > 0 && (
+                <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-zinc-400">API keys</span>
+                    <span className="text-xs text-zinc-500">Stored encrypted, and only sent to this URL. Agents never see them, and schedules use them too. Values can be replaced but never shown again.</span>
+                    {keys.map((keyName) => (
+                        <SecretField
+                            key={keyName}
+                            name={keyName}
+                            description={keyDescription(connection.headers, keyName)}
+                            isSet={connection.savedKeys.includes(keyName)}
+                            onSave={(value) => onEditConnectionKey(connection.id, keyName, value)}
+                        />
+                    ))}
+                </div>
+            )}
             <SignInField
                 factoryId={factory.id}
                 connection={connection}
@@ -848,6 +869,13 @@ function ConnectionForm({ connection, factory, onEdit, onRemove, onSelect, onSig
             )}
         </>
     );
+}
+
+// "Sent in the authorization header."
+function keyDescription(headers: HeaderTemplates, keyName: string) {
+    const headerNames = Object.keys(headers);
+    const usingKey = headerNames.filter((name) => headerKeys({ [name]: headers[name] }).includes(keyName));
+    return `Sent in the ${usingKey.join(" and ")} header.`;
 }
 
 function ConnectionEditor({
@@ -877,9 +905,10 @@ function ConnectionEditor({
             isDirty={isDirty}
             canSave={isNameValid}
             onSave={() => {
-                // Saving a new URL signs the connection out on the server too.
+                // Saving a new URL signs the connection out and clears its API keys on the server too.
                 onSave({
                     ...draft,
+                    savedKeys: isUrlChanged ? [] : connection.savedKeys,
                     signIn: isUrlChanged ? null : connection.signIn,
                 });
                 onClose();
@@ -892,6 +921,7 @@ function ConnectionEditor({
                     <input className={inputClass} value={draft.url} placeholder="https://mcp.example.com/mcp" onChange={(event) => edit({ url: event.target.value })} />
                     {!isUrlAllowed && <span className="text-xs text-amber-400">Needs a public https URL. Agents skip it until then.</span>}
                     {connection.signIn && isUrlChanged && <span className="text-xs text-amber-400">Saving a new URL signs this connection out.</span>}
+                    {connection.savedKeys.length > 0 && isUrlChanged && <span className="text-xs text-amber-400">Saving a new URL clears this connection&apos;s API keys.</span>}
                 </Field>
             )}
         </EditorModal>

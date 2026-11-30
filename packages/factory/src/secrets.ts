@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { getDb } from "./db";
+import { fillHeaders, headerKeys, toHeaderTemplates } from "./index";
 
-// Secrets at rest: plugin env values (below), connection tokens and Foundry's registered OAuth
-// clients (src/auth), and sign-ins in progress (a cookie, also src/auth).
+// Secrets at rest: plugin env values and connection API keys (below), connection tokens and
+// Foundry's registered OAuth clients (src/auth), and sign-ins in progress (a cookie, also src/auth).
 //
 // - Encrypted with AES-256-GCM under FOUNDRY_SECRETS_KEY, which lives in the server's env, never
 //   in the database. Each value is bound to where it's stored (the associated data), so a value
@@ -13,6 +14,9 @@ import { getDb } from "./db";
 // - Write-only from the builder: it learns which names are set, never the values.
 // - Decrypted only by the runtime, inside a tool call, for that one command. Never memoized,
 //   never put in prompts.
+//
+// Connection API keys fill the `${NAME}` placeholders in a connection's headers. Same rules: the
+// builder only learns which are set, and they're decrypted for one request at a time.
 
 const ALGORITHM = "aes-256-gcm";
 // Bumped if the key or format changes, so old rows can be told apart and re-encrypted.
@@ -94,4 +98,66 @@ export async function loadPluginEnv(factoryId: string, pluginId: string, names: 
     });
     const entries = rows.map(({ name, encrypted }) => [name, decryptSecret(encrypted, pluginContext(factoryId, pluginId, name))] as const);
     return Object.fromEntries(entries);
+}
+
+// --- Connection API keys ---
+
+function connectionContext(factoryId: string, connectionId: string, name: string) {
+    return `connection-secret:${factoryId}:${connectionId}:${name}`;
+}
+
+// Callers check the connection is the factory's and needs `name`.
+export async function storeConnectionSecret(factoryId: string, connectionId: string, name: string, value: string) {
+    const encrypted = encryptSecret(value, connectionContext(factoryId, connectionId, name));
+    await getDb().connectionSecret.upsert({
+        where: { connectionId_name: { connectionId, name } },
+        create: {
+            connectionId,
+            name,
+            encrypted,
+        },
+        update: { encrypted },
+    });
+}
+
+// Every key when `name` is left out.
+export async function deleteConnectionSecrets(factoryId: string, connectionId: string, name?: string) {
+    await getDb().connectionSecret.deleteMany({
+        where: {
+            connectionId,
+            name,
+            connection: { factoryId },
+        },
+    });
+}
+
+// The headers for one request to `url`, with the connection's API keys filled in. Keys only go
+// to the URL the connection is saved with, so an unsaved URL edit gets none. `keys` names every
+// key the headers need, and `missing` the ones that aren't set.
+export async function loadConnectionHeaders(input: { factoryId: string; connectionId: string; url: string }) {
+    const connection = await getDb().connection.findFirst({
+        where: {
+            id: input.connectionId,
+            factoryId: input.factoryId,
+        },
+        select: {
+            url: true,
+            headers: true,
+            secrets: {
+                select: {
+                    name: true,
+                    encrypted: true,
+                },
+            },
+        },
+    });
+    const templates = toHeaderTemplates(connection?.headers) ?? {};
+    const secrets = connection?.url === input.url ? connection.secrets : [];
+    const entries = secrets.map(({ name, encrypted }) => [name, decryptSecret(encrypted, connectionContext(input.factoryId, input.connectionId, name))] as const);
+    const { headers, missing } = fillHeaders(templates, Object.fromEntries(entries));
+    return {
+        headers,
+        keys: headerKeys(templates),
+        missing,
+    };
 }

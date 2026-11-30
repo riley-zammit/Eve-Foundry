@@ -24,6 +24,10 @@ const inputSchema = z.object({
 // It only forwards the query, so the smallest model that calls tools is enough.
 const SEARCH_MODEL = "openai/gpt-5.4-nano";
 
+// Not `web_search`: OpenAI and Azure read a forced tool choice by that name as their own built-in
+// search tool, which isn't in the request, and reject the call.
+const SEARCH_TOOL_NAME = "exa_search";
+
 // The parts of Exa's answer we keep. AI Gateway passes it through untyped.
 const exaOutputSchema = z.union([
     z.object({ message: z.string() }),
@@ -48,13 +52,13 @@ async function searchWeb({ query, domains, category, since }: z.infer<typeof inp
     });
     const result = await generateText({
         model: SEARCH_MODEL,
-        tools: { web_search: exaSearch },
+        tools: { [SEARCH_TOOL_NAME]: exaSearch },
         toolChoice: {
             type: "tool",
-            toolName: "web_search",
+            toolName: SEARCH_TOOL_NAME,
         },
         stopWhen: stepCountIs(1),
-        prompt: `Call web_search once. Pass this query exactly as written:\n\n${query}`,
+        prompt: `Call ${SEARCH_TOOL_NAME} once. Pass this query exactly as written:\n\n${query}`,
         abortSignal: signal,
     });
     const [searched] = result.toolResults;

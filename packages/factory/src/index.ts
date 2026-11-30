@@ -103,6 +103,12 @@ export type ConnectionData = {
     url: string;
     // Set when the connection is created, and never changed. Null for an MCP server.
     service: ServiceId | null;
+    // Sent with every request to the server. Set when the connection is created, from the plugin or
+    // catalog listing it came from, and never changed. Empty for a service.
+    headers: HeaderTemplates;
+    // Read-only here, like signIn: the API keys in `headers` that have a value. The values never
+    // leave the server.
+    savedKeys: string[];
     // Read-only here: the sign-in flow sets it, and saves ignore it. Null when nobody has signed in
     // to the current URL, which is fine for a public server.
     signIn: SignInStatus | null;
@@ -212,8 +218,8 @@ export type PluginServer = {
     name: string;
     url: string;
     service: ServiceId | null;
-    // It reads a token from a header, which Foundry can't send yet.
-    needsApiKey: boolean;
+    // Copied to the connection. Each `${NAME}` in them is an API key set after it's added.
+    headers: HeaderTemplates;
 };
 
 // A plugin added from the plugin catalog. Its skills are a copy taken when it was added: each
@@ -319,4 +325,82 @@ export function isAllowedMcpUrl(value: string) {
     const isIpLiteral = /^[\d.]+$/.test(hostname) || hostname.startsWith("[");
     const isLocal = hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local") || hostname.endsWith(".internal");
     return !isIpLiteral && !isLocal;
+}
+
+// --- Headers a connection sends ---
+
+// Headers sent with every request to a connection's MCP server, by lowercase name, so a template
+// can't send a second copy of a header the client sets. A value can hold `${NAME}` placeholders:
+// each is an API key set on the connection after it's added, and stored encrypted
+// (src/secrets.ts). `${NAME:-default}` falls back to the default while the key isn't set.
+export type HeaderTemplates = Record<string, string>;
+
+const HEADER_NAME = /^[a-z0-9!#$%&'*+.^_`|~-]+$/;
+const PLACEHOLDER = /\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}/g;
+// The MCP client sets these itself.
+const CLIENT_HEADERS = ["accept", "content-type", "content-length", "host", "mcp-session-id", "mcp-protocol-version"];
+const MAX_HEADER_LENGTH = 1024;
+
+// A listing's `headers` as templates. Null when Foundry can't send them: a placeholder it can't
+// fill, like `${user_config.region}`, or a header name the client sets or that isn't valid.
+export function toHeaderTemplates(value: unknown): HeaderTemplates | null {
+    if (value === undefined || value === null) {
+        return {};
+    }
+    if (typeof value !== "object" || Array.isArray(value)) {
+        return null;
+    }
+    const templates: HeaderTemplates = {};
+    for (const [rawName, template] of Object.entries(value)) {
+        const name = rawName.toLowerCase();
+        if (typeof template !== "string" || !isSendableHeader(name, template)) {
+            return null;
+        }
+        templates[name] = template;
+    }
+    return templates;
+}
+
+function isSendableHeader(name: string, template: string) {
+    const isOwnHeader = HEADER_NAME.test(name) && !CLIENT_HEADERS.includes(name);
+    const hasLineBreak = /[\r\n]/.test(template);
+    // Anything left that looks like a placeholder is one Foundry can't fill.
+    const hasUnfillable = template.replace(PLACEHOLDER, "").includes("${");
+    return isOwnHeader && !hasLineBreak && !hasUnfillable && template.length <= MAX_HEADER_LENGTH;
+}
+
+// The API keys a connection's headers need, by placeholder name.
+export function headerKeys(templates: HeaderTemplates) {
+    const keys: string[] = [];
+    for (const template of Object.values(templates)) {
+        for (const [, name] of template.matchAll(PLACEHOLDER)) {
+            if (!keys.includes(name)) {
+                keys.push(name);
+            }
+        }
+    }
+    return keys;
+}
+
+// Fills each placeholder with its key's value, else its default. `missing` names the keys with
+// neither. A header that ends up empty isn't sent.
+export function fillHeaders(templates: HeaderTemplates, values: Record<string, string>) {
+    const headers: Record<string, string> = {};
+    const missing: string[] = [];
+    for (const [name, template] of Object.entries(templates)) {
+        const value = template.replace(PLACEHOLDER, (_placeholder, key: string, fallback: string | undefined) => {
+            const filled = Object.hasOwn(values, key) ? values[key] : fallback;
+            if (filled === undefined && !missing.includes(key)) {
+                missing.push(key);
+            }
+            return filled ?? "";
+        });
+        if (value.trim() !== "") {
+            headers[name] = value;
+        }
+    }
+    return {
+        headers,
+        missing,
+    };
 }
