@@ -3,6 +3,7 @@
 import { CHANNEL_KINDS, PLUGINS, PREBUILT_TOOLS, SERVICES, SUBAGENT_SLOTS, type FactoryData, type FolderCollection, type LibraryFolder, type Plugin } from "@foundry/factory";
 import { useState, type DragEvent, type ReactNode } from "react";
 import { connectionToolId, DRAG_MIME, gateDetail, ITEM_COLORS, sectionDragType, type LibraryItem, type Selection } from "./builder";
+import type { CatalogKind } from "./catalog-kind";
 import { useStoredState } from "./useStoredState";
 
 // Sections start closed, except the ones people edit most. A person's choice is kept per browser.
@@ -40,8 +41,7 @@ export function Library({
     selection: Selection;
     onSelect: (selection: Selection) => void;
     onAddSkill: () => void;
-    // Plugins and connections are added from one catalog.
-    onOpenCatalog: () => void;
+    onOpenCatalog: (kind: CatalogKind) => void;
     onAddTool: () => void;
     onAddSubagent: () => void;
     onAddChannel: () => void;
@@ -302,7 +302,7 @@ export function Library({
                 onToggle={() => setOpen("plugins", !isOpen("plugins"))}
                 onAdd={() => {
                     setOpen("plugins", true);
-                    onOpenCatalog();
+                    onOpenCatalog("plugins");
                 }}
                 onAddFolder={() => addFolder("plugins")}
             >
@@ -329,7 +329,7 @@ export function Library({
                 onToggle={() => setOpen("connections", !isOpen("connections"))}
                 onAdd={() => {
                     setOpen("connections", true);
-                    onOpenCatalog();
+                    onOpenCatalog("connections");
                 }}
                 onAddFolder={() => addFolder("connections")}
             >

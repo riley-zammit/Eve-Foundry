@@ -2,9 +2,8 @@ import { listCatalogConnectors, type CatalogConnector } from "./connector-catalo
 import { listCatalogPlugins, type CatalogPlugin } from "./plugin-catalog";
 import { nameKey } from "./plugin-catalog/marketplace";
 
-// The builder's one list of what agents can use: services to connect and plugins to add, searched
-// together, so people find a service whichever kind it is. A service that's both, like Sentry, is
-// one entry that can do either.
+// What agents can use: services to connect and plugins to add. A service that's both, like Sentry,
+// is one entry that can do either, and the builder lists it with the connections.
 
 export type CatalogEntry = {
     id: string;

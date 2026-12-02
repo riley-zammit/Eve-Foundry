@@ -73,7 +73,7 @@ test("signing in lists the server's tools, and the agent calls the one attached"
     const inspector = connectionInspectorOf(page);
 
     await page.getByRole("button", { name: "New Connections", exact: true }).click();
-    await page.getByRole("dialog", { name: "Add a connection or plugin" }).getByRole("button", { name: "Custom URL" }).click();
+    await page.getByRole("dialog", { name: "Add a connection" }).getByRole("button", { name: "Custom URL" }).click();
     const editor = page.getByRole("dialog", { name: /^Edit connection/ });
     await editor.getByLabel("Name").fill("crm");
     await editor.getByLabel("URL").fill(MCP_URL);
@@ -113,6 +113,23 @@ test("signing in lists the server's tools, and the agent calls the one attached"
     expect(attachments).toHaveLength(1);
     expect(attachments[0].agentId).toBe(factory.orchestratorId);
     expect(attachments[0].allowedTools).toContain("search_contacts");
+});
+
+// The plugin catalogs fail offline, so the plugin catalog has nothing to show.
+test("connections and plugins each open their own catalog", async ({ page }) => {
+    await openSupportDesk(page);
+
+    await page.getByRole("button", { name: "New Connections", exact: true }).click();
+    const connectionCatalog = page.getByRole("dialog", { name: "Add a connection" });
+    await expect(connectionCatalog.getByText("Gmail", { exact: true })).toBeVisible();
+    await expect(connectionCatalog.getByRole("button", { name: "Custom URL" })).toBeVisible();
+    await connectionCatalog.getByRole("button", { name: "Close" }).click();
+
+    await page.getByRole("button", { name: "New Plugins", exact: true }).click();
+    const pluginCatalog = page.getByRole("dialog", { name: "Add a plugin" });
+    await expect(pluginCatalog.getByText("Nothing matches.")).toBeVisible();
+    await expect(pluginCatalog.getByText("Gmail", { exact: true })).toBeHidden();
+    await expect(pluginCatalog.getByRole("button", { name: "Custom URL" })).toBeHidden();
 });
 
 test("a new URL and signing out each delete the credential", async ({ context, page }) => {

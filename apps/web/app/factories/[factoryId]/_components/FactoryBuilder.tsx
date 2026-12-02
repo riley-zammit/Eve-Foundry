@@ -66,6 +66,7 @@ import {
     type LibraryItem,
     type Selection,
 } from "./builder";
+import type { CatalogKind } from "./catalog-kind";
 import { FactoryChat } from "./FactoryChat";
 import { FanoutCard, type FanoutNode } from "./FanoutCard";
 import { Inspector, type EditEntity } from "./Inspector";
@@ -112,7 +113,8 @@ export function FactoryBuilder({
     const [factory, setFactory] = useState(initialFactory);
     const [selection, setSelection] = useState<Selection>(null);
     const [isChatOpen, setIsChatOpen] = useState(false);
-    const [isCatalogOpen, setIsCatalogOpen] = useState(false);
+    // Which catalog is open, or null.
+    const [catalogKind, setCatalogKind] = useState<CatalogKind | null>(null);
     const [isToolCatalogOpen, setIsToolCatalogOpen] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
     const [panelWidth, setPanelWidth] = useStoredState("foundry:panel-width", PANEL_DEFAULT_WIDTH);
@@ -445,7 +447,7 @@ export function FactoryBuilder({
     // With no catalog entry, this adds a blank connection for a custom URL.
     function addConnection(fromCatalog?: CatalogConnector) {
         const connection = createConnection(fromCatalog);
-        setIsCatalogOpen(false);
+        setCatalogKind(null);
         select({
             collection: "connections",
             id: connection.id,
@@ -511,7 +513,7 @@ export function FactoryBuilder({
                 installedPlugins: [...others, plugin],
             };
         });
-        setIsCatalogOpen(false);
+        setCatalogKind(null);
         select({
             collection: "plugins",
             id: plugin.id,
@@ -896,7 +898,7 @@ export function FactoryBuilder({
                     selection={selection}
                     onSelect={select}
                     onAddSkill={addSkill}
-                    onOpenCatalog={() => setIsCatalogOpen(true)}
+                    onOpenCatalog={setCatalogKind}
                     onAddTool={() => setIsToolCatalogOpen(true)}
                     onAddSubagent={addSubagent}
                     onAddChannel={addChannel}
@@ -976,15 +978,16 @@ export function FactoryBuilder({
                     </div>
                 </div>
             </div>
-            {isCatalogOpen && (
+            {catalogKind && (
                 <ToolkitCatalog
                     catalog={catalog}
+                    kind={catalogKind}
                     addedConnections={factory.connections.map((connection) => connection.service ?? connection.url)}
                     addedPlugins={factory.installedPlugins.map((plugin) => plugin.sourceId)}
                     onConnect={addConnection}
                     onAddPlugin={addCatalogPlugin}
                     onAddCustom={() => addConnection()}
-                    onClose={() => setIsCatalogOpen(false)}
+                    onClose={() => setCatalogKind(null)}
                 />
             )}
             {isToolCatalogOpen && (

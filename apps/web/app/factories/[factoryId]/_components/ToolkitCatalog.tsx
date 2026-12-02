@@ -4,6 +4,20 @@ import { Suspense, use, useEffect, useState } from "react";
 import type { Catalog, CatalogEntry } from "../../catalog";
 import type { CatalogAuth, CatalogConnector } from "../../connector-catalog";
 import type { CatalogPlugin } from "../../plugin-catalog";
+import { entriesOfKind, type CatalogKind } from "./catalog-kind";
+
+const KIND_COPY: Record<CatalogKind, { title: string; description: string; placeholder: string }> = {
+    connections: {
+        title: "Add a connection",
+        description: "Connect a service so agents can use its tools. Some come with a plugin too, which copies its skills.",
+        placeholder: "Search services",
+    },
+    plugins: {
+        title: "Add a plugin",
+        description: "Copy a plugin's skills. Scripts, commands, and hooks in a plugin stay behind. A plugin that comes with a service is under connections.",
+        placeholder: "Search plugins",
+    },
+};
 
 const AUTH_LABELS: Record<CatalogAuth, { label: string; className: string; note: string }> = {
     oauth: {
@@ -24,6 +38,7 @@ const AUTH_LABELS: Record<CatalogAuth, { label: string; className: string; note:
 };
 
 type DialogProps = {
+    kind: CatalogKind;
     // The factory's connections, as service ids and MCP URLs.
     addedConnections: string[];
     // Catalog ids of the plugins already in the factory.
@@ -35,9 +50,10 @@ type DialogProps = {
     onClose: () => void;
 };
 
-// Browse services to connect and plugins to add, in one list, or add any MCP server by its URL.
-// A plugin copies its skills; the scripts and commands next to them stay behind. The page starts
-// loading the catalog, so it's usually ready before the dialog opens.
+// Browse services to connect, or add any MCP server by its URL. Or browse plugins to add. A plugin
+// copies its skills; the scripts and commands next to them stay behind. A service with a plugin
+// lists with the connections, and its card can add either. The page starts loading the catalog,
+// so it's usually ready before the dialog opens.
 export function ToolkitCatalog({ catalog, ...props }: DialogProps & { catalog: Promise<Catalog> }) {
     return (
         <Suspense fallback={<CatalogDialog entries={null} error={null} {...props} />}>
@@ -55,6 +71,7 @@ function CatalogDialogWithEntries({ catalog, ...props }: DialogProps & { catalog
 function CatalogDialog({
     entries,
     error,
+    kind,
     addedConnections,
     addedPlugins,
     onConnect,
@@ -88,11 +105,13 @@ function CatalogDialog({
         }));
     }
 
+    const copy = KIND_COPY[kind];
     const allEntries = entries ?? [];
-    const categorySet = new Set(allEntries.map((entry) => entry.category));
+    const ofKind = entriesOfKind(allEntries, kind);
+    const categorySet = new Set(ofKind.map((entry) => entry.category));
     const categories = [...categorySet].toSorted();
     const needle = query.trim().toLowerCase();
-    const inCategory = allEntries.filter((entry) => category === "all" || entry.category === category);
+    const inCategory = ofKind.filter((entry) => category === "all" || entry.category === category);
     const visible = inCategory.filter((entry) => {
         const haystack = `${entry.title} ${entry.summary} ${entry.plugin?.author ?? ""}`.toLowerCase();
         return haystack.includes(needle);
@@ -102,21 +121,21 @@ function CatalogDialog({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6" onClick={onClose}>
             <div
                 role="dialog"
-                aria-label="Add a connection or plugin"
+                aria-label={copy.title}
                 className="flex h-[80vh] w-full max-w-4xl flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4"
                 onClick={(event) => event.stopPropagation()}
             >
                 <div className="flex items-start justify-between gap-4">
                     <div>
-                        <h2 className="text-sm font-semibold text-zinc-100">Add a connection or plugin</h2>
-                        <p className="text-xs text-zinc-500">
-                            Connect a service so agents can use its tools, or add a plugin to copy its skills. Scripts, commands, and hooks in a plugin stay behind.
-                        </p>
+                        <h2 className="text-sm font-semibold text-zinc-100">{copy.title}</h2>
+                        <p className="text-xs text-zinc-500">{copy.description}</p>
                     </div>
                     <div className="flex shrink-0 gap-2">
-                        <button type="button" onClick={onAddCustom} className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:border-zinc-500">
-                            Custom URL
-                        </button>
+                        {kind === "connections" && (
+                            <button type="button" onClick={onAddCustom} className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:border-zinc-500">
+                                Custom URL
+                            </button>
+                        )}
                         <button type="button" onClick={onClose} aria-label="Close" className="rounded-md px-2 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
                             ×
                         </button>
@@ -127,7 +146,7 @@ function CatalogDialog({
                         autoFocus
                         className="flex-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-zinc-600"
                         value={query}
-                        placeholder="Search services and plugins"
+                        placeholder={copy.placeholder}
                         onChange={(event) => setQuery(event.target.value)}
                     />
                     <select
