@@ -70,6 +70,7 @@ import { FactoryChat } from "./FactoryChat";
 import { FanoutCard, type FanoutNode } from "./FanoutCard";
 import { Inspector, type EditEntity } from "./Inspector";
 import { Library } from "./Library";
+import { withReferences, type MissingReferences } from "./references";
 import { DEFAULT_TIME, describeCron, toCron } from "./schedule";
 import { ToolCatalog } from "./ToolCatalog";
 import { ToolkitCatalog } from "./ToolkitCatalog";
@@ -350,6 +351,13 @@ export function FactoryBuilder({
             connectionIds: attached ? agent.connectionIds : [...agent.connectionIds, connectionId],
             toolAllow: { ...agent.toolAllow, [connectionId]: allowedTools },
         }, 0);
+    }
+
+    // What instructions or a skill name, added to each agent that was missing it once someone agreed.
+    function attachReferences(missing: MissingReferences[]) {
+        for (const { agent, options } of missing) {
+            edit("agents", withReferences(agent, options), 0);
+        }
     }
 
     function detach(agent: AgentData, item: LibraryItem) {
@@ -954,6 +962,7 @@ export function FactoryBuilder({
                             onUnlinkChannel={unlink}
                             onRemove={remove}
                             onDetach={detach}
+                            onAttachReferences={attachReferences}
                             onSelect={select}
                             onRunSchedule={(schedule) => void runSchedule(schedule)}
                             isEditing={isEditing}

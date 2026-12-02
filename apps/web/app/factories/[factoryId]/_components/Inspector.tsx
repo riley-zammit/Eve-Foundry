@@ -43,6 +43,8 @@ import type { AgentTrace } from "./activity";
 import { attachedItems, CHANNEL_LABELS, CHANNEL_LINK_STEPS, gateDetail, parseConnectionToolId, type Collection, type LibraryItem, type Selection } from "./builder";
 import { AttachedGroups } from "./ItemChip";
 import { ModelCapabilities, ModelPicker } from "./ModelPicker";
+import { ReferenceTextarea } from "./ReferenceTextarea";
+import { describeOption, missingReferences, referenceOptions, type MissingReferences } from "./references";
 import { DEFAULT_TIME, fromCron, isRepeat, MONTH_DAYS, ordinal, pad, REPEAT_LABELS, toCron, WEEKDAYS, type ScheduleTime } from "./schedule";
 import { Spinner } from "./Spinner";
 
@@ -65,6 +67,8 @@ type InspectorProps = {
     onUnlinkChannel: (channelId: string) => void;
     onRemove: (collection: Collection, id: string) => void;
     onDetach: (agent: AgentData, item: LibraryItem) => void;
+    // Adds what instructions or a skill name to the agents missing it.
+    onAttachReferences: (missing: MissingReferences[]) => void;
     onSelect: (selection: Selection) => void;
     onRunSchedule: (schedule: ScheduleData) => void;
     // Skills and connections show read-only here and edit in a modal.
@@ -117,7 +121,7 @@ export function Inspector({ selection, ...props }: InspectorProps & { selection:
     );
 }
 
-function AgentForm({ agent, factory, models, catalogs, onEdit, onRemove, onDetach, onSelect, traceOf }: InspectorProps & { agent: AgentData }) {
+function AgentForm({ agent, factory, models, catalogs, onEdit, onRemove, onDetach, onAttachReferences, onSelect, traceOf }: InspectorProps & { agent: AgentData }) {
     const [tab, setTab] = useState<"settings" | "advanced">("settings");
     // Evaluation models return no text, so they can't run an agent.
     const agentModels = models.filter((item) => item.type !== "evaluation");
@@ -125,6 +129,8 @@ function AgentForm({ agent, factory, models, catalogs, onEdit, onRemove, onDetac
     const attached = attachedItems(agent, factory, catalogs);
     const traces = traceOf(agent.slot);
     const isRunning = traces.some((trace) => trace.isRunning);
+    const options = referenceOptions(factory);
+    const missing = missingReferences(agent.instructions, [agent], options);
     const edit = (patch: Partial<AgentData>) => onEdit("agents", {
         ...agent,
         ...patch,
@@ -181,9 +187,27 @@ function AgentForm({ agent, factory, models, catalogs, onEdit, onRemove, onDetac
                 </Field>
             )}
             <ModelField models={agentModels} value={agent.model} onPick={(model) => edit({ model })} />
-            <Field label="Instructions">
-                <textarea className={`${inputClass} min-h-48`} value={agent.instructions} onChange={(event) => edit({ instructions: event.target.value })} />
-            </Field>
+            <ReferenceTextarea
+                label="Instructions"
+                className={`${inputClass} min-h-48`}
+                value={agent.instructions}
+                options={options}
+                onChange={(instructions) => edit({ instructions })}
+            />
+            {/* Instructions save as you type, so this asks under the field instead of on save. */}
+            {missing.length > 0 && (
+                <div className="flex flex-col gap-2 rounded-md border border-amber-900 bg-amber-950/40 p-2">
+                    <span className="text-xs text-amber-300">These instructions name items this agent doesn&apos;t have yet.</span>
+                    <MissingList missing={missing} />
+                    <button
+                        type="button"
+                        onClick={() => onAttachReferences(missing)}
+                        className="self-start rounded-md border border-amber-800 px-2 py-1 text-xs text-amber-200 hover:border-amber-600"
+                    >
+                        Add to {agent.name || "this agent"}
+                    </button>
+                </div>
+            )}
             <Field label="Attached">
                 <AttachedGroups
                     attached={attached}
@@ -724,7 +748,7 @@ function Internals({ label, children }: { label: string; children: ReactNode }) 
     );
 }
 
-function SkillForm({ skill, factory, onEdit, onRemove, onSelect, isEditing, onEditingChange }: InspectorProps & { skill: SkillData }) {
+function SkillForm({ skill, factory, onEdit, onRemove, onAttachReferences, onSelect, isEditing, onEditingChange }: InspectorProps & { skill: SkillData }) {
     const otherSkills = factory.skills.filter((item) => item.id !== skill.id);
     const takenNames = otherSkills.map((item) => item.name);
 
@@ -753,8 +777,12 @@ function SkillForm({ skill, factory, onEdit, onRemove, onSelect, isEditing, onEd
             {isEditing && (
                 <SkillEditor
                     skill={skill}
+                    factory={factory}
                     takenNames={takenNames}
-                    onSave={(next) => onEdit("skills", next, 0)}
+                    onSave={(next, missing) => {
+                        onEdit("skills", next, 0);
+                        onAttachReferences(missing);
+                    }}
                     onClose={() => onEditingChange(false)}
                 />
             )}
@@ -762,25 +790,47 @@ function SkillForm({ skill, factory, onEdit, onRemove, onSelect, isEditing, onEd
     );
 }
 
-// Edits a draft. Nothing saves until Save, so a half-typed name never reaches the agent.
+// Edits a draft. Nothing saves until Save, so a half-typed name never reaches the agent. When the
+// agents using the skill lack something it names, Save asks before adding it to them.
 function SkillEditor({
     skill,
+    factory,
     takenNames,
     onSave,
     onClose,
 }: {
     skill: SkillData;
+    factory: FactoryData;
     takenNames: string[];
-    onSave: (skill: SkillData) => void;
+    onSave: (skill: SkillData, missing: MissingReferences[]) => void;
     onClose: () => void;
 }) {
     const [draft, setDraft] = useState(skill);
+    const [missing, setMissing] = useState<MissingReferences[] | null>(null);
     const isNameValid = draft.name !== "" && !takenNames.includes(draft.name);
     const isDirty = draft.name !== skill.name || draft.description !== skill.description || draft.content !== skill.content;
+    const options = referenceOptions(factory);
     const edit = (patch: Partial<SkillData>) => setDraft({
         ...draft,
         ...patch,
     });
+
+    function save(added: MissingReferences[]) {
+        onSave(draft, added);
+        onClose();
+    }
+
+    if (missing) {
+        return (
+            <AddReferencesDialog
+                skillName={draft.name}
+                missing={missing}
+                onAdd={() => save(missing)}
+                onSkip={() => save([])}
+                onBack={() => setMissing(null)}
+            />
+        );
+    }
 
     return (
         <EditorModal
@@ -788,8 +838,13 @@ function SkillEditor({
             isDirty={isDirty}
             canSave={isNameValid}
             onSave={() => {
-                onSave(draft);
-                onClose();
+                const users = factory.agents.filter((agent) => agent.skillIds.includes(skill.id));
+                const found = missingReferences(draft.content, users, options);
+                if (found.length > 0) {
+                    setMissing(found);
+                    return;
+                }
+                save([]);
             }}
             onClose={onClose}
         >
@@ -797,14 +852,86 @@ function SkillEditor({
             <Field label="When to load">
                 <textarea className={`${inputClass} min-h-16`} value={draft.description} onChange={(event) => edit({ description: event.target.value })} />
             </Field>
-            <Field label="Content (markdown)">
-                <textarea
-                    className={`${inputClass} min-h-[45vh] font-mono text-xs leading-relaxed`}
-                    value={draft.content}
-                    onChange={(event) => edit({ content: event.target.value })}
-                />
-            </Field>
+            <ReferenceTextarea
+                label="Content (markdown)"
+                className={`${inputClass} min-h-[45vh] font-mono text-xs leading-relaxed`}
+                value={draft.content}
+                options={options}
+                onChange={(content) => edit({ content })}
+            />
         </EditorModal>
+    );
+}
+
+// Asked on Save when agents using the skill lack something it names. Adding can change several
+// agents at once, so it lists each one with what it gets.
+function AddReferencesDialog({
+    skillName,
+    missing,
+    onAdd,
+    onSkip,
+    onBack,
+}: {
+    skillName: string;
+    missing: MissingReferences[];
+    onAdd: () => void;
+    onSkip: () => void;
+    onBack: () => void;
+}) {
+    const agentCount = missing.length;
+    const target = agentCount === 1 ? missing[0].agent.name || "1 agent" : `${agentCount} agents`;
+    const footer = (
+        <>
+            <button type="button" onClick={onBack} className="mr-auto rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-600">
+                Back to editing
+            </button>
+            <button type="button" onClick={onSkip} className="rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-600">
+                Save without adding
+            </button>
+            <button type="button" onClick={onAdd} className="rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-white">
+                Add to {target} and save
+            </button>
+        </>
+    );
+
+    return (
+        <Dialog title="Add what this skill names?" footer={footer} onClose={onBack}>
+            <p className="text-sm text-zinc-300">
+                <span className="font-mono">{skillName}</span> names items that {agentCount === 1 ? "an agent using it doesn't" : `${agentCount} agents using it don't`} have yet.
+                Adding attaches each item to the agent listed with it{agentCount > 1 ? ", so this changes every agent below" : ""}.
+            </p>
+            <MissingList missing={missing} />
+        </Dialog>
+    );
+}
+
+// Each agent with the items it would get, then the warning for any risky plugin among them.
+function MissingList({ missing }: { missing: MissingReferences[] }) {
+    const options = missing.flatMap((entry) => entry.options);
+    // A risky plugin, like the browser, says why before it's added, as when it's dragged on.
+    const warnings = new Set<string>();
+    for (const item of options) {
+        const warning = isPluginId(item.id) ? PLUGINS[item.id].warning : undefined;
+        if (warning) {
+            warnings.add(warning);
+        }
+    }
+
+    return (
+        <div className="flex flex-col gap-1.5">
+            <ul className="flex flex-col gap-1">
+                {missing.map(({ agent, options: agentOptions }) => (
+                    <li key={agent.id} className="text-xs text-zinc-300">
+                        <span className="font-medium text-zinc-100">{agent.name || "Unnamed"}</span> gets {agentOptions.map(describeOption).join(", ")}
+                    </li>
+                ))}
+            </ul>
+            {[...warnings].map((warning) => (
+                <p key={warning} className="rounded-md border border-amber-900 bg-amber-950/40 px-2 py-1.5 text-xs leading-relaxed text-amber-300">
+                    {warning}
+                </p>
+            ))}
+        </div>
     );
 }
 
@@ -1036,9 +1163,6 @@ function EditorModal({
     // Re-registered each render so the keys always see the latest draft.
     useEffect(() => {
         function onKeyDown(event: KeyboardEvent) {
-            if (event.key === "Escape") {
-                close();
-            }
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 save();
             }
@@ -1047,8 +1171,45 @@ function EditorModal({
         return () => window.removeEventListener("keydown", onKeyDown);
     });
 
+    const footer = (
+        <>
+            <span className="mr-auto text-xs text-zinc-600">⌘↵ to save · Esc to cancel</span>
+            <button type="button" onClick={close} className="rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-600">
+                Cancel
+            </button>
+            <button
+                type="button"
+                onClick={save}
+                disabled={!canSave}
+                className="rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-white disabled:opacity-40"
+            >
+                Save
+            </button>
+        </>
+    );
+
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6" onClick={close}>
+        <Dialog title={title} footer={footer} onClose={close}>
+            {children}
+        </Dialog>
+    );
+}
+
+// A modal with a title, a scrolling body, and a row of buttons. Escape and the backdrop call onClose.
+function Dialog({ title, footer, onClose, children }: { title: string; footer: ReactNode; onClose: () => void; children: ReactNode }) {
+    // Re-registered each render so Escape always calls the latest onClose.
+    useEffect(() => {
+        function onKeyDown(event: KeyboardEvent) {
+            if (event.key === "Escape") {
+                onClose();
+            }
+        }
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    });
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6" onClick={onClose}>
             <div
                 role="dialog"
                 aria-label={title}
@@ -1059,20 +1220,7 @@ function EditorModal({
                     <h2 className="truncate text-sm font-semibold text-zinc-100">{title}</h2>
                 </div>
                 <div className="flex flex-col gap-4 overflow-y-auto p-4">{children}</div>
-                <div className="flex items-center justify-end gap-2 border-t border-zinc-800 px-4 py-3">
-                    <span className="mr-auto text-xs text-zinc-600">⌘↵ to save · Esc to cancel</span>
-                    <button type="button" onClick={close} className="rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-600">
-                        Cancel
-                    </button>
-                    <button
-                        type="button"
-                        onClick={save}
-                        disabled={!canSave}
-                        className="rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-white disabled:opacity-40"
-                    >
-                        Save
-                    </button>
-                </div>
+                <div className="flex items-center justify-end gap-2 border-t border-zinc-800 px-4 py-3">{footer}</div>
             </div>
         </div>
     );

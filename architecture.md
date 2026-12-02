@@ -154,6 +154,16 @@ Some products have no MCP server we can sign in to, so Foundry connects to them 
 - **Sheets can't search Drive.** The `spreadsheets` scope opens any spreadsheet the account can, by link or id, but can't list them. People paste a link.
 - **Google verification:** until Google reviews the app, sign-in shows an "unverified app" warning and is capped at 100 users. An app in testing mode also ends sign-ins after 7 days, and the connection then shows it needs a new sign-in. Every scope above is sensitive, not restricted, so verification is the standard review with no assessment.
 
+### References
+An agent's instructions and a skill's content can name library items as `@skill:<name>`, `@plugin:<name>`, `@tool:<name>`, or `@connection:<name>` (`packages/factory/src/references.ts`).
+
+- **Only the library:** what the left-hand menu lists can be named: skills, plugins, tools, and connections. A built-in plugin goes by its id, a catalog plugin by its title as a slug. A plugin's own tools and skills, a connection's single tools, and `run_code` can't. Typing `@` suggests them (`ReferenceTextarea`), and a name the library doesn't have is flagged under the field.
+- **Skills ask on Save:** when an agent using the skill lacks something it names, Save opens a dialog that lists each agent with what it would get, plus the warning of a risky plugin like Browser. It can add them all and save, save without adding, or go back. A skill used by no agent saves without asking.
+- **Instructions ask under the field:** they save as you type, so the agent form shows what they name that the agent lacks, with an Add button.
+- **Adding** attaches each item as dragging it on would, and a connection comes with all its tools. It's one level deep: a skill added this way doesn't bring what it names.
+- **The agent** reads references as written. When its instructions or skills hold one, `factoryInstructions` adds a short note explaining them (`REFERENCES_NOTE`).
+- **Not checked:** dragging a skill onto an agent, or renaming or deleting a named item, doesn't ask or rewrite references. The editor flags the stale names the next time it opens.
+
 ## Data model
 ### Principles
 - **The orchestrator is the rock.** Every factory has exactly one orchestrator. It's created with the factory and can't be deleted or moved. Everything else hangs off it.

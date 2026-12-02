@@ -8,6 +8,7 @@ import type { ServiceId } from "./services";
 export * from "./code";
 export * from "./plugins";
 export * from "./prebuilt-tools";
+export * from "./references";
 export * from "./services";
 
 // Header the web chat sends to tell the shared eve agent which factory to run.

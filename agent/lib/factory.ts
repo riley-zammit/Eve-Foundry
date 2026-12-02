@@ -1,4 +1,15 @@
-import { DEFAULT_MODEL, ORCHESTRATOR_SLOT, PLUGINS, RUN_CODE_SKILL, RUN_CODE_TOOL, type AgentConfig, type PrebuiltTool, type ServiceId, type ToolGate } from "@foundry/factory";
+import {
+    DEFAULT_MODEL,
+    ORCHESTRATOR_SLOT,
+    PLUGINS,
+    referencesNoteFor,
+    RUN_CODE_SKILL,
+    RUN_CODE_TOOL,
+    type AgentConfig,
+    type PrebuiltTool,
+    type ServiceId,
+    type ToolGate,
+} from "@foundry/factory";
 import { defineAgent, defineDynamic, type DynamicModelContext } from "eve";
 import { defineInstructions, defineDynamic as defineDynamicInstructions } from "eve/instructions";
 import { defineSkill, defineDynamic as defineDynamicSkills } from "eve/skills";
@@ -149,7 +160,7 @@ export function factoryInstructions(slot: number) {
         if (!agent) {
             return null;
         }
-        const sections = [agent.instructions, connectionsNote(agent)];
+        const sections = [agent.instructions, connectionsNote(agent), referencesNote(agent)];
         const content = sections.filter(Boolean).join("\n\n");
         if (!content) {
             return null;
@@ -166,6 +177,11 @@ function connectionsNote(agent: AgentConfig) {
     }
     const names = visible.map((mcp) => mcp.name);
     return `## Connections\nYou're connected to ${names.join(", ")}. Their tools aren't in your tool list: find them with eve__search, then call them with eve__tool.`;
+}
+
+function referencesNote(agent: AgentConfig) {
+    const skillContents = agent.skills.map((skill) => skill.content);
+    return referencesNoteFor([agent.instructions, ...skillContents]);
 }
 
 // A plugin skill comes after the factory's own skills, so it wins a name clash. Every agent can
