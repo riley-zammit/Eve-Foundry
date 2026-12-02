@@ -115,8 +115,8 @@ test("signing in lists the server's tools, and the agent calls the one attached"
     expect(attachments[0].allowedTools).toContain("search_contacts");
 });
 
-// The plugin catalogs fail offline, so the plugin catalog has nothing to show.
-test("connections and plugins each open their own catalog", async ({ page }) => {
+// The plugin catalogs fail offline, so the plugin list is empty.
+test("connections and plugins each open their own list, and a search offers the other", async ({ page }) => {
     await openSupportDesk(page);
 
     await page.getByRole("button", { name: "New Connections", exact: true }).click();
@@ -127,9 +127,14 @@ test("connections and plugins each open their own catalog", async ({ page }) => 
 
     await page.getByRole("button", { name: "New Plugins", exact: true }).click();
     const pluginCatalog = page.getByRole("dialog", { name: "Add a plugin" });
-    await expect(pluginCatalog.getByText("Nothing matches.")).toBeVisible();
+    await expect(pluginCatalog.getByText("No plugins match.")).toBeVisible();
     await expect(pluginCatalog.getByText("Gmail", { exact: true })).toBeHidden();
     await expect(pluginCatalog.getByRole("button", { name: "Custom URL" })).toBeHidden();
+
+    await pluginCatalog.getByPlaceholder("Search plugins").fill("gmail");
+    await expect(pluginCatalog.getByText(/\d+ connections? match/)).toBeVisible();
+    await pluginCatalog.getByRole("button", { name: "Show connections" }).click();
+    await expect(connectionCatalog.getByText("Gmail", { exact: true })).toBeVisible();
 });
 
 test("a new URL and signing out each delete the credential", async ({ context, page }) => {

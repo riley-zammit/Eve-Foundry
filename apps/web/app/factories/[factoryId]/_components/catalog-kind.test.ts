@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { catalogEntries } from "../../catalog";
 import type { CatalogConnector } from "../../connector-catalog";
 import type { CatalogPlugin } from "../../plugin-catalog";
-import { entriesOfKind } from "./catalog-kind";
+import { entriesOfKind, searchEntries } from "./catalog-kind";
 
 function connector(title: string): CatalogConnector {
     const name = title.toLowerCase();
@@ -49,15 +49,23 @@ function titlesOf(kindEntries: typeof entries) {
 }
 
 describe("entriesOfKind", () => {
-    it("counts a connection that comes with a plugin as a connection", () => {
+    it("lists every service under connections", () => {
         const connections = entriesOfKind(entries, "connections");
 
         expect(titlesOf(connections)).toEqual(["Gmail", "Sentry"]);
     });
 
-    it("shows only plugins without a connection as plugins", () => {
+    it("lists every plugin under plugins, including one that comes with a service", () => {
         const plugins = entriesOfKind(entries, "plugins");
 
-        expect(titlesOf(plugins)).toEqual(["Hookify"]);
+        expect(titlesOf(plugins)).toEqual(["Hookify", "Sentry"]);
+    });
+});
+
+describe("searchEntries", () => {
+    it("matches the title, summary, or author, ignoring case and spaces", () => {
+        expect(titlesOf(searchEntries(entries, " GMAIL "))).toEqual(["Gmail"]);
+        expect(titlesOf(searchEntries(entries, "MCP server"))).toEqual(["Gmail", "Sentry"]);
+        expect(titlesOf(searchEntries(entries, "anthropic"))).toEqual(["Hookify", "Sentry"]);
     });
 });

@@ -4,18 +4,22 @@ import { Suspense, use, useEffect, useState } from "react";
 import type { Catalog, CatalogEntry } from "../../catalog";
 import type { CatalogAuth, CatalogConnector } from "../../connector-catalog";
 import type { CatalogPlugin } from "../../plugin-catalog";
-import { entriesOfKind, type CatalogKind } from "./catalog-kind";
+import { entriesOfKind, otherKind, searchEntries, type CatalogKind } from "./catalog-kind";
 
-const KIND_COPY: Record<CatalogKind, { title: string; description: string; placeholder: string }> = {
+const KIND_COPY: Record<CatalogKind, { title: string; description: string; placeholder: string; noun: string; plural: string }> = {
     connections: {
         title: "Add a connection",
         description: "Connect a service so agents can use its tools. Some come with a plugin too, which copies its skills.",
         placeholder: "Search services",
+        noun: "connection",
+        plural: "connections",
     },
     plugins: {
         title: "Add a plugin",
-        description: "Copy a plugin's skills. Scripts, commands, and hooks in a plugin stay behind. A plugin that comes with a service is under connections.",
+        description: "Copy a plugin's skills. Scripts, commands, and hooks in a plugin stay behind. Some come with a connection too.",
         placeholder: "Search plugins",
+        noun: "plugin",
+        plural: "plugins",
     },
 };
 
@@ -38,6 +42,7 @@ const AUTH_LABELS: Record<CatalogAuth, { label: string; className: string; note:
 };
 
 type DialogProps = {
+    // Which list opens. A search with no match here offers the other list.
     kind: CatalogKind;
     // The factory's connections, as service ids and MCP URLs.
     addedConnections: string[];
@@ -51,9 +56,9 @@ type DialogProps = {
 };
 
 // Browse services to connect, or add any MCP server by its URL. Or browse plugins to add. A plugin
-// copies its skills; the scripts and commands next to them stay behind. A service with a plugin
-// lists with the connections, and its card can add either. The page starts loading the catalog,
-// so it's usually ready before the dialog opens.
+// copies its skills; the scripts and commands next to them stay behind. A service with a plugin is
+// in both lists, and its card can add either. The page starts loading the catalog, so it's usually
+// ready before the dialog opens.
 export function ToolkitCatalog({ catalog, ...props }: DialogProps & { catalog: Promise<Catalog> }) {
     return (
         <Suspense fallback={<CatalogDialog entries={null} error={null} {...props} />}>
@@ -71,7 +76,7 @@ function CatalogDialogWithEntries({ catalog, ...props }: DialogProps & { catalog
 function CatalogDialog({
     entries,
     error,
-    kind,
+    kind: openedKind,
     addedConnections,
     addedPlugins,
     onConnect,
@@ -79,6 +84,7 @@ function CatalogDialog({
     onAddCustom,
     onClose,
 }: DialogProps & { entries: CatalogEntry[] | null; error: string | null }) {
+    const [kind, setKind] = useState(openedKind);
     const [query, setQuery] = useState("");
     const [category, setCategory] = useState("all");
     const [addingId, setAddingId] = useState<string | null>(null);
@@ -105,17 +111,23 @@ function CatalogDialog({
         }));
     }
 
+    function showOtherKind() {
+        setKind(otherKind(kind));
+        setCategory("all");
+    }
+
     const copy = KIND_COPY[kind];
+    const otherCopy = KIND_COPY[otherKind(kind)];
     const allEntries = entries ?? [];
     const ofKind = entriesOfKind(allEntries, kind);
     const categorySet = new Set(ofKind.map((entry) => entry.category));
     const categories = [...categorySet].toSorted();
-    const needle = query.trim().toLowerCase();
     const inCategory = ofKind.filter((entry) => category === "all" || entry.category === category);
-    const visible = inCategory.filter((entry) => {
-        const haystack = `${entry.title} ${entry.summary} ${entry.plugin?.author ?? ""}`.toLowerCase();
-        return haystack.includes(needle);
-    });
+    const visible = searchEntries(inCategory, query);
+    // When a search finds nothing here, the other list may have it: a plugin's service, say.
+    const otherMatches = query.trim() ? searchEntries(entriesOfKind(allEntries, otherKind(kind)), query) : [];
+    const otherCount = otherMatches.length;
+    const otherNote = `${otherCount} ${otherCount === 1 ? otherCopy.noun : otherCopy.plural} match${otherCount === 1 ? "es" : ""}.`;
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6" onClick={onClose}>
@@ -162,7 +174,19 @@ function CatalogDialog({
                 </div>
                 {entries === null && <p className="text-xs text-zinc-500">Loading the catalog…</p>}
                 {error && <p className="text-xs text-amber-400">{error}</p>}
-                {entries !== null && visible.length === 0 && <p className="text-xs text-zinc-500">Nothing matches.</p>}
+                {entries !== null && visible.length === 0 && (
+                    <p className="text-xs text-zinc-500">
+                        No {copy.plural} match.
+                        {otherCount > 0 && (
+                            <>
+                                {" "}{otherNote}{" "}
+                                <button type="button" onClick={showOtherKind} className="text-zinc-300 underline hover:text-zinc-100">
+                                    Show {otherCopy.plural}
+                                </button>
+                            </>
+                        )}
+                    </p>
+                )}
                 <div className="grid min-h-0 grid-cols-1 content-start gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
                     {visible.map((entry) => {
                         const { connector, plugin } = entry;
@@ -171,8 +195,12 @@ function CatalogDialog({
                         const isPluginAdded = plugin !== null && addedPlugins.includes(plugin.id);
                         const isAdding = addingId === entry.id;
                         const addError = addErrors[entry.id];
-                        // With a connector on the same card, adding the plugin is the second choice.
-                        const pluginButtonClassName = connector
+                        // A card with both leads with the choice this list is for.
+                        const isPluginFirst = kind === "plugins" || connector === null;
+                        const pluginButtonClassName = isPluginFirst
+                            ? "rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500"
+                            : "rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 disabled:text-zinc-600";
+                        const connectButtonClassName = isPluginFirst
                             ? "rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 disabled:text-zinc-600"
                             : "rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500";
                         return (
@@ -219,7 +247,7 @@ function CatalogDialog({
                                                 disabled={isConnected}
                                                 onClick={() => onConnect(connector)}
                                                 title={auth.note}
-                                                className="rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500"
+                                                className={connectButtonClassName}
                                             >
                                                 {isConnected ? "Connected" : "Connect"}
                                             </button>
