@@ -2,7 +2,7 @@
 
 import { CHANNEL_KINDS, PLUGINS, PREBUILT_TOOLS, SERVICES, SUBAGENT_SLOTS, type FactoryData, type FolderCollection, type LibraryFolder, type Plugin } from "@foundry/factory";
 import { useState, type DragEvent, type ReactNode } from "react";
-import { connectionToolId, DRAG_MIME, gateDetail, ITEM_COLORS, sectionDragType, type LibraryItem, type Selection } from "./builder";
+import { DRAG_MIME, gateDetail, ITEM_COLORS, sectionDragType, type LibraryItem, type Selection } from "./builder";
 import type { CatalogKind } from "./catalog-kind";
 import { useStoredState } from "./useStoredState";
 
@@ -12,7 +12,6 @@ const DEFAULT_OPEN: Record<string, boolean> = {
     plugins: false,
     tools: true,
     connections: true,
-    connectionTools: false,
 };
 
 type Row = {
@@ -34,8 +33,6 @@ export function Library({
     onAddChannel,
     onAddSchedule,
     onEditFolders,
-    catalogs,
-    catalogErrors,
 }: {
     factory: FactoryData;
     selection: Selection;
@@ -47,8 +44,6 @@ export function Library({
     onAddChannel: () => void;
     onAddSchedule: () => void;
     onEditFolders: (folders: LibraryFolder[]) => void;
-    catalogs: Record<string, string[]>;
-    catalogErrors: Record<string, string>;
 }) {
     const [isCollapsed, setIsCollapsed] = useStoredState("foundry:library-collapsed", false);
     const [openSections, setOpenSections] = useStoredState<Record<string, boolean>>("foundry:library-sections", {});
@@ -252,7 +247,6 @@ export function Library({
             />
         ),
     }));
-    const connectionToolCount = factory.connections.reduce((total, connection) => total + (catalogs[connection.id]?.length ?? 0), 0);
 
     return (
         <aside className="flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-r border-zinc-800 bg-zinc-950 p-3">
@@ -335,45 +329,6 @@ export function Library({
             >
                 {factory.connections.length === 0 && <Empty>No connections yet.</Empty>}
                 {foldered("connections", connectionRows)}
-            </Section>
-            <Section
-                title="Connection tools"
-                count={connectionToolCount}
-                isOpen={isOpen("connectionTools")}
-                onToggle={() => setOpen("connectionTools", !isOpen("connectionTools"))}
-            >
-                {factory.connections.length === 0 && <Empty>Add a connection to list its tools.</Empty>}
-                {factory.connections.map((connection) => {
-                    const tools = catalogs[connection.id];
-                    const error = catalogErrors[connection.id];
-                    return (
-                        <div key={connection.id} className="mb-2">
-                            <div className="px-1 text-[11px] text-zinc-500">{connection.name}</div>
-                            {tools === undefined && !error && <Empty>Loading tools…</Empty>}
-                            {error && <Empty>{error}</Empty>}
-                            {tools?.length === 0 && !error && <Empty>This server published no tools.</Empty>}
-                            {tools?.map((tool) => {
-                                const id = connectionToolId(connection.id, tool);
-                                return (
-                                    <LibraryRow
-                                        key={id}
-                                        item={{
-                                            collection: "connectionTools",
-                                            id,
-                                        }}
-                                        name={tool}
-                                        detail={withGate(connection.name, factory.toolGates[id])}
-                                        isSelected={selection?.collection === "connectionTools" && selection.id === id}
-                                        onSelect={() => onSelect({
-                                            collection: "connectionTools",
-                                            id,
-                                        })}
-                                    />
-                                );
-                            })}
-                        </div>
-                    );
-                })}
             </Section>
         </aside>
     );

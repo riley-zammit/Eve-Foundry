@@ -19,10 +19,6 @@ test.beforeEach(async ({ context }) => {
     ({ userId } = await signInAs(context, "ada@example.com"));
 });
 
-function libraryOf(page: Page) {
-    return page.getByRole("complementary").filter({ has: page.getByRole("heading", { name: "Library", exact: true }) });
-}
-
 function toolInspectorOf(page: Page, toolName: string) {
     return page.getByRole("complementary").filter({ has: page.getByRole("heading", { name: toolName, exact: true }) });
 }
@@ -84,9 +80,8 @@ test("a gated tool waits for approval, and turning the gate off applies from the
 
     // The inspector is hidden while the chat is open.
     await chat.getByRole("button", { name: "Close", exact: true }).click();
-    const library = libraryOf(page);
-    await library.getByRole("button", { name: /Connection tools/ }).click();
-    await library.getByText("search_contacts", { exact: true }).click();
+    const orchestratorCard = page.getByRole("group", { name: "Orchestrator", exact: true });
+    await orchestratorCard.getByRole("button", { name: "search_contacts", exact: true }).click();
     // Not getByLabel: the "After it returns" hint also says "before it runs".
     const runApproval = toolInspectorOf(page, "search_contacts").getByRole("combobox", { name: /^Before it runs/ });
     await expect(runApproval).toHaveValue("always");

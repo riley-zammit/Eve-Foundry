@@ -904,8 +904,6 @@ export function FactoryBuilder({
                     onAddChannel={addChannel}
                     onAddSchedule={addSchedule}
                     onEditFolders={editFolders}
-                    catalogs={catalogs}
-                    catalogErrors={catalogErrors}
                 />
                 <div className="flex-1">
                     <ReactFlow
@@ -951,6 +949,7 @@ export function FactoryBuilder({
                             factory={factory}
                             models={models}
                             catalogs={catalogs}
+                            catalogErrors={catalogErrors}
                             selection={selection}
                             onEdit={edit}
                             onEditGate={editGate}

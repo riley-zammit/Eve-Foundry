@@ -55,6 +55,8 @@ type InspectorProps = {
     factory: FactoryData;
     models: GatewayModel[];
     catalogs: Record<string, string[]>;
+    // Why a connection's tools couldn't be listed, by connection id.
+    catalogErrors: Record<string, string>;
     onEdit: EditEntity;
     onEditGate: (toolKey: string, gate: ToolGate) => void;
     onDuplicateTool: (toolId: string) => void;
@@ -935,13 +937,15 @@ function MissingList({ missing }: { missing: MissingReferences[] }) {
     );
 }
 
-function ConnectionForm({ connection, factory, onEdit, onEditConnectionKey, onRemove, onSelect, onSignOut, isEditing, onEditingChange }: InspectorProps & { connection: ConnectionData }) {
+function ConnectionForm({ connection, factory, catalogErrors, onEdit, onEditConnectionKey, onRemove, onSelect, onSignOut, isEditing, onEditingChange }: InspectorProps & { connection: ConnectionData }) {
     const otherConnections = factory.connections.filter((item) => item.id !== connection.id);
     const takenNames = otherConnections.map((item) => item.name);
     const service = connection.service ? SERVICES[connection.service] : null;
     const isUrlAllowed = isAllowedMcpUrl(connection.url);
     const keys = headerKeys(connection.headers);
-    const detail = service ? `${service.title}, built into Foundry. Drag it, or one of its tools, onto an agent.` : "An MCP server. Drag it, or one of its tools, onto an agent.";
+    const detail = service ? `${service.title}, built into Foundry. Drag it onto an agent to give it these tools.` : "An MCP server. Drag it onto an agent to give it the server's tools.";
+    // The URL field already says when the URL can't be used.
+    const toolsError = isUrlAllowed ? catalogErrors[connection.id] : undefined;
 
     return (
         <>
@@ -984,6 +988,7 @@ function ConnectionForm({ connection, factory, onEdit, onEditConnectionKey, onRe
                 canSignIn={service !== null || isUrlAllowed}
                 onSignOut={() => onSignOut(connection.id)}
             />
+            {toolsError && <span className="text-xs text-amber-400">{toolsError}</span>}
             <UsedBy factory={factory} itemId={connection.id} onSelect={onSelect} />
             <DeleteButton label="Delete connection" onClick={() => onRemove("connections", connection.id)} />
             {isEditing && (

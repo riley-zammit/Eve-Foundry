@@ -84,10 +84,8 @@ test("signing in lists the server's tools, and the agent calls the one attached"
     await expect(inspector.getByText(/^Signed in on /)).toBeVisible();
     await expect(inspector.getByRole("button", { name: "Sign out" })).toBeVisible();
 
-    const library = libraryOf(page);
-    await library.getByRole("button", { name: /Connection tools/ }).click();
-    await expect(library.getByText("search_contacts", { exact: true })).toBeVisible();
-    await dragItemToAgent(page, "search_contacts", "Orchestrator");
+    // Dragging the connection gives the agent every tool the server lists.
+    await dragItemToAgent(page, "crm", "Orchestrator");
     await waitForSaved(page);
     const orchestratorCard = page.getByRole("group", { name: "Orchestrator", exact: true });
     await expect(orchestratorCard.getByRole("button", { name: "search_contacts", exact: true })).toBeVisible();
@@ -112,7 +110,7 @@ test("signing in lists the server's tools, and the agent calls the one attached"
     const attachments = await db().agentConnection.findMany({ where: { connectionId: connection.id } });
     expect(attachments).toHaveLength(1);
     expect(attachments[0].agentId).toBe(factory.orchestratorId);
-    expect(attachments[0].allowedTools).toContain("search_contacts");
+    expect(attachments[0].restrictTools).toBe(false);
 });
 
 // The plugin catalogs fail offline, so the plugin list is empty.
