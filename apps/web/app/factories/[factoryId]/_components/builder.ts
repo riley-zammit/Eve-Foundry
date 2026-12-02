@@ -47,7 +47,9 @@ export function parseConnectionToolId(id: string) {
     };
 }
 
-export type AttachedItem = LibraryItem & {
+export type AttachedItem = {
+    collection: Exclude<LibraryItem["collection"], "connectionTools">;
+    id: string;
     name: string;
 };
 
@@ -59,7 +61,8 @@ export const ATTACH_FIELD = {
     tools: "toolIds",
 } as const;
 
-export function attachedItems(agent: AgentData, factory: FactoryData, catalogs: Record<string, string[]> = {}): AttachedItem[] {
+// Connection tools aren't listed: a connection can bring dozens, so its chip stands in for them.
+export function attachedItems(agent: AgentData, factory: FactoryData): AttachedItem[] {
     const skills = factory.skills.filter((skill) => agent.skillIds.includes(skill.id));
     const tools = factory.tools.filter((tool) => agent.toolIds.includes(tool.id));
     const connections = factory.connections.filter((connection) => agent.connectionIds.includes(connection.id));
@@ -89,16 +92,7 @@ export function attachedItems(agent: AgentData, factory: FactoryData, catalogs: 
         id,
         name,
     }));
-    const connectionToolItems = connections.flatMap((connection) => {
-        const allow = agent.toolAllow[connection.id];
-        const names = allow ?? catalogs[connection.id] ?? [];
-        return names.map((tool) => ({
-            collection: "connectionTools" as const,
-            id: connectionToolId(connection.id, tool),
-            name: tool,
-        }));
-    });
-    return [...skillItems, ...pluginItems, ...toolItems, ...connectionItems, ...connectionToolItems];
+    return [...skillItems, ...pluginItems, ...toolItems, ...connectionItems];
 }
 
 // Null for a plugin that's gone, like one removed from the factory.
@@ -124,7 +118,6 @@ export const ATTACHED_GROUPS = [
     { collection: "plugins", label: "Plugins" },
     { collection: "tools", label: "Tools" },
     { collection: "connections", label: "Connections" },
-    { collection: "connectionTools", label: "Connection tools" },
 ] as const satisfies readonly { collection: LibraryItem["collection"]; label: string }[];
 
 export function attachedGroups(attached: AttachedItem[]) {

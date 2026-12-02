@@ -205,11 +205,9 @@ function chipHighlights(parts: readonly EveToolPart[], library: { connections: N
             const separator = capability.name.indexOf("__");
             if (separator > 0) {
                 const connectionName = capability.name.slice(0, separator);
-                const toolName = capability.name.slice(separator + 2);
                 const connection = connections.find((item) => item.name === connectionName);
                 if (connection) {
                     raise(chips, `connections:${connection.id}`, highlight);
-                    raise(chips, `connectionTools:${connection.id}:${toolName}`, highlight);
                 }
             }
         }

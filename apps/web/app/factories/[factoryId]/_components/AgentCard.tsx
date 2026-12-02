@@ -18,7 +18,7 @@ export type AgentNode = Node<{
     highlight: Highlight | null;
     chipHighlights: Record<string, Highlight>;
     onAttach: (agent: AgentData, item: LibraryItem) => void;
-    onDetach: (agent: AgentData, item: LibraryItem) => void;
+    onDetach: (agent: AgentData, item: AttachedItem) => void;
     onSelectItem: (item: LibraryItem) => void;
     onOpenChat: () => void;
 }, "agent">;

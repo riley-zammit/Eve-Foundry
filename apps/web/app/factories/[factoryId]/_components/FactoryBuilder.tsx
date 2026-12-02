@@ -62,6 +62,7 @@ import {
     nextLaneY,
     parseConnectionToolId,
     uniqueName,
+    type AttachedItem,
     type Collection,
     type LibraryItem,
     type Selection,
@@ -362,20 +363,7 @@ export function FactoryBuilder({
         }
     }
 
-    function detach(agent: AgentData, item: LibraryItem) {
-        if (item.collection === "connectionTools") {
-            const { connectionId, tool } = parseConnectionToolId(item.id);
-            const current = agent.toolAllow[connectionId];
-            const base = current ?? catalogs[connectionId] ?? [];
-            edit("agents", {
-                ...agent,
-                toolAllow: {
-                    ...agent.toolAllow,
-                    [connectionId]: base.filter((name) => name !== tool),
-                },
-            }, 0);
-            return;
-        }
+    function detach(agent: AgentData, item: AttachedItem) {
         if (item.collection === "connections") {
             const toolAllow = { ...agent.toolAllow };
             delete toolAllow[item.id];
@@ -726,7 +714,7 @@ export function FactoryBuilder({
                 agent,
                 isOrchestrator,
                 modelTags: models.find((model) => model.id === agent.model)?.tags ?? [],
-                attached: attachedItems(agent, factory, catalogs),
+                attached: attachedItems(agent, factory),
                 highlight: isOrchestrator ? activity.orchestrator : activity.slots[agent.slot]?.highlight ?? null,
                 chipHighlights: isOrchestrator ? activity.orchestratorChips : activity.slots[agent.slot]?.chips ?? {},
                 onAttach: attach,

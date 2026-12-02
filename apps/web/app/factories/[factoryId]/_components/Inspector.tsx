@@ -40,7 +40,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { channelPlace, startChannelLink, type ChannelLinkCode } from "../../channels";
 import type { GatewayModel } from "../../models";
 import type { AgentTrace } from "./activity";
-import { attachedItems, CHANNEL_LABELS, CHANNEL_LINK_STEPS, gateDetail, parseConnectionToolId, type Collection, type LibraryItem, type Selection } from "./builder";
+import { attachedItems, CHANNEL_LABELS, CHANNEL_LINK_STEPS, gateDetail, connectionToolId, parseConnectionToolId, type AttachedItem, type Collection, type Selection } from "./builder";
 import { AttachedGroups } from "./ItemChip";
 import { ModelCapabilities, ModelPicker } from "./ModelPicker";
 import { ReferenceTextarea } from "./ReferenceTextarea";
@@ -54,6 +54,7 @@ export type EditEntity = <C extends Collection>(collection: C, next: FactoryData
 type InspectorProps = {
     factory: FactoryData;
     models: GatewayModel[];
+    // Each connection's tool names, by connection id.
     catalogs: Record<string, string[]>;
     // Why a connection's tools couldn't be listed, by connection id.
     catalogErrors: Record<string, string>;
@@ -68,7 +69,7 @@ type InspectorProps = {
     onChannelLinked: (channelId: string, placeId: string) => void;
     onUnlinkChannel: (channelId: string) => void;
     onRemove: (collection: Collection, id: string) => void;
-    onDetach: (agent: AgentData, item: LibraryItem) => void;
+    onDetach: (agent: AgentData, item: AttachedItem) => void;
     // Adds what instructions or a skill name to the agents missing it.
     onAttachReferences: (missing: MissingReferences[]) => void;
     onSelect: (selection: Selection) => void;
@@ -123,12 +124,12 @@ export function Inspector({ selection, ...props }: InspectorProps & { selection:
     );
 }
 
-function AgentForm({ agent, factory, models, catalogs, onEdit, onRemove, onDetach, onAttachReferences, onSelect, traceOf }: InspectorProps & { agent: AgentData }) {
+function AgentForm({ agent, factory, models, onEdit, onRemove, onDetach, onAttachReferences, onSelect, traceOf }: InspectorProps & { agent: AgentData }) {
     const [tab, setTab] = useState<"settings" | "advanced">("settings");
     // Evaluation models return no text, so they can't run an agent.
     const agentModels = models.filter((item) => item.type !== "evaluation");
     const isOrchestrator = agent.slot === ORCHESTRATOR_SLOT;
-    const attached = attachedItems(agent, factory, catalogs);
+    const attached = attachedItems(agent, factory);
     const traces = traceOf(agent.slot);
     const isRunning = traces.some((trace) => trace.isRunning);
     const options = referenceOptions(factory);
@@ -937,7 +938,7 @@ function MissingList({ missing }: { missing: MissingReferences[] }) {
     );
 }
 
-function ConnectionForm({ connection, factory, catalogErrors, onEdit, onEditConnectionKey, onRemove, onSelect, onSignOut, isEditing, onEditingChange }: InspectorProps & { connection: ConnectionData }) {
+function ConnectionForm({ connection, factory, catalogs, catalogErrors, onEdit, onEditConnectionKey, onRemove, onSelect, onSignOut, isEditing, onEditingChange }: InspectorProps & { connection: ConnectionData }) {
     const otherConnections = factory.connections.filter((item) => item.id !== connection.id);
     const takenNames = otherConnections.map((item) => item.name);
     const service = connection.service ? SERVICES[connection.service] : null;
@@ -946,6 +947,7 @@ function ConnectionForm({ connection, factory, catalogErrors, onEdit, onEditConn
     const detail = service ? `${service.title}, built into Foundry. Drag it onto an agent to give it these tools.` : "An MCP server. Drag it onto an agent to give it the server's tools.";
     // The URL field already says when the URL can't be used.
     const toolsError = isUrlAllowed ? catalogErrors[connection.id] : undefined;
+    const toolNames = catalogs[connection.id] ?? [];
 
     return (
         <>
@@ -989,6 +991,32 @@ function ConnectionForm({ connection, factory, catalogErrors, onEdit, onEditConn
                 onSignOut={() => onSignOut(connection.id)}
             />
             {toolsError && <span className="text-xs text-amber-400">{toolsError}</span>}
+            {/* Collapsed, since a server can publish dozens of tools. */}
+            {toolNames.length > 0 && (
+                <details className="rounded-md border border-zinc-800 px-2 py-1.5">
+                    <summary className="cursor-pointer text-xs font-medium text-zinc-400">Tools ({toolNames.length})</summary>
+                    <div className="mt-2 flex flex-col gap-1">
+                        <span className="text-xs text-zinc-500">Pick a tool to set its approvals. They apply on every agent with this connection.</span>
+                        {toolNames.map((toolName) => {
+                            const toolKey = connectionToolId(connection.id, toolName);
+                            return (
+                                <button
+                                    key={toolName}
+                                    type="button"
+                                    onClick={() => onSelect({
+                                        collection: "connectionTools",
+                                        id: toolKey,
+                                    })}
+                                    className="flex flex-col rounded-md border border-zinc-800 px-2 py-1.5 text-left hover:border-zinc-600"
+                                >
+                                    <span className="font-mono text-xs break-all text-zinc-100">{toolName}</span>
+                                    <span className="text-xs text-zinc-500">{gateDetail(factory.toolGates[toolKey]) || "Runs without asking."}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </details>
+            )}
             <UsedBy factory={factory} itemId={connection.id} onSelect={onSelect} />
             <DeleteButton label="Delete connection" onClick={() => onRemove("connections", connection.id)} />
             {isEditing && (

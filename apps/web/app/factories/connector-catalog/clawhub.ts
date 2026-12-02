@@ -78,9 +78,7 @@ async function packageConnectors(pkg: CatalogPackage): Promise<CatalogConnector[
     if (pkg.categories.includes("channels")) {
         return [];
     }
-    const url = new URL(`/api/v1/packages/${encodeURIComponent(pkg.name)}/file`, CLAWHUB);
-    url.searchParams.set("path", "openclaw.plugin.json");
-    const manifest = await clawhubJson(url) as { mcpServers?: Record<string, ManifestServer> };
+    const manifest = await packageManifest(pkg.name);
     const servers = Object.entries(manifest.mcpServers ?? {});
     const connectors: CatalogConnector[] = [];
     for (const [serverName, server] of servers) {
@@ -109,6 +107,20 @@ async function packageConnectors(pkg: CatalogPackage): Promise<CatalogConnector[
         });
     }
     return connectors;
+}
+
+// Bundles that only ship skills, like NVIDIA's, have no manifest, so no MCP servers.
+async function packageManifest(name: string): Promise<{ mcpServers?: Record<string, ManifestServer> }> {
+    const url = new URL(`/api/v1/packages/${encodeURIComponent(name)}/file`, CLAWHUB);
+    url.searchParams.set("path", "openclaw.plugin.json");
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (response.status === 404) {
+        return {};
+    }
+    if (!response.ok) {
+        throw new Error(`ClawHub returned ${response.status}.`);
+    }
+    return response.json();
 }
 
 export async function clawhubJson(url: URL): Promise<unknown> {
