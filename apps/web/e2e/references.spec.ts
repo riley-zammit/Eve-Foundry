@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { db, resetDatabase, signInAs, waitForSaved } from "../../../test/e2e";
-import { MCP_URL } from "../../../test/oauth-server";
-import { seedFactory } from "../../../test/seed";
+import { db, resetDatabase, signInAs, waitForSaved } from "../../../test/support/e2e";
+import { MCP_URL } from "../../../test/support/oauth-server";
+import { seedFactory } from "../../../test/support/seed";
 
 // Naming library items as `@kind:name` in a skill or an agent's instructions: typing `@` suggests
 // them, saving a skill asks before adding what it names to every agent using it, and instructions

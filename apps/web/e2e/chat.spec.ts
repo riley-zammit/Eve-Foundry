@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { E2E_MODELS } from "../../../test/e2e-server";
-import { resetDatabase, signInAs } from "../../../test/e2e";
-import { seedFactory } from "../../../test/seed";
+import { E2E_MODELS } from "../../../test/support/e2e-server";
+import { resetDatabase, signInAs } from "../../../test/support/e2e";
+import { seedFactory } from "../../../test/support/seed";
 
-// The FOUNDRY_E2E hooks: the builder lists test/e2e-server.ts's models, and the chat panel talks
+// The FOUNDRY_E2E hooks: the builder lists test/support/e2e-server.ts's models, and the chat panel talks
 // to the real eve channel, answered by agent/lib/e2e-model.ts's mock model. eve keeps chat
 // sessions in its local workflow world (.eve/.workflow-data), not Postgres, so there's no session
 // row to check.

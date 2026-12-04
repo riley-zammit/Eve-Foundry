@@ -4,7 +4,7 @@ on:
   push:
   pull_request:
 
-# The tests make their own foundry_test database next to this one (test/database.ts), so no
+# The tests make their own foundry_test database next to this one (test/support/database.ts), so no
 # .env.local is needed. None of these are secrets: the key and auth secret only sign test data.
 env:
   DATABASE_URL: postgres://postgres:postgres@localhost:5432/foundry_dev

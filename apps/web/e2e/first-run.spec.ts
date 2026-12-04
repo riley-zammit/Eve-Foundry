@@ -1,6 +1,6 @@
 import { DEFAULT_MODEL } from "@foundry/factory";
 import { expect, test } from "@playwright/test";
-import { db, resetDatabase } from "../../../test/e2e";
+import { db, resetDatabase } from "../../../test/support/e2e";
 
 // A new person's first visit, from sign-up to a chat with their first factory, all through the
 // browser. Nothing is seeded.

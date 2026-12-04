@@ -1,6 +1,6 @@
 import { connectDiscordCredentials } from "@vercel/connect/eve";
 import { defaultDiscordAuth, discordChannel, type DiscordCommandOption } from "eve/channels/discord";
-import { routeMessage } from "../lib/channel-routing";
+import { routeMessage } from "../lib/channels/routing";
 
 // Foundry's Discord bot, answering its `/ask` command in any server it's added to. Each server, or
 // DM with the bot, answers as the factory linked to it.

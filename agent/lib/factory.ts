@@ -16,20 +16,20 @@ import { defineSkill, defineDynamic as defineDynamicSkills } from "eve/skills";
 import { defineDynamic as defineDynamicTools, defineTool, type ToolDefinition } from "eve/tools";
 import type { ApprovalPolicy } from "eve/tools/approval";
 import webFetch from "eve/tools/web_fetch";
-import { browserToolEntries } from "./browser-tools";
-import { decideTool } from "./decide";
+import { browserToolEntries } from "./plugins/browser";
+import { decideTool } from "./prebuilt/decide";
 import { reviewedRunApproval, runPolicy } from "./gates";
-import { gmailTools } from "./gmail";
-import { googleApi } from "./google-api";
-import { calendarTools } from "./google-calendar";
-import { sheetsTools } from "./google-sheets";
+import { gmailTools } from "./services/gmail";
+import { googleApi } from "./services/google-api";
+import { calendarTools } from "./services/google-calendar";
+import { sheetsTools } from "./services/google-sheets";
 import { withLongResults } from "./long-results";
 import { isVisibleMcp, mcpToolEntries } from "./mcp-tools";
-import { generateImageTool, generateVideoTool } from "./media";
-import { cliTool } from "./plugin-tools";
-import { reviewedDecide, reviewedGenerateImage, reviewedGenerateVideo } from "./reviewed-tools";
+import { generateImageTool, generateVideoTool } from "./prebuilt/media";
+import { cliTool } from "./plugins/cli";
+import { reviewedDecide, reviewedGenerateImage, reviewedGenerateVideo } from "./prebuilt/reviewed-tools";
 import { runCodeTool } from "./run-code";
-import { webSearchTool } from "./web-search";
+import { webSearchTool } from "./plugins/web-search";
 
 // Every catalog template needs an entry here, or typecheck fails. `tool` takes the library tool's
 // model for templates that call one. `reviewed` is the workflow version used when a person accepts the

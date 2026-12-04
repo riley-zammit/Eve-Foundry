@@ -1,11 +1,11 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { db, dragItemToAgent, resetDatabase, signInAs, waitForSaved } from "../../../test/e2e";
-import { AUTHORIZATION_ENDPOINT, ISSUER, MCP_URL } from "../../../test/oauth-server";
-import { seedFactory } from "../../../test/seed";
+import { db, dragItemToAgent, resetDatabase, signInAs, waitForSaved } from "../../../test/support/e2e";
+import { AUTHORIZATION_ENDPOINT, ISSUER, MCP_URL } from "../../../test/support/oauth-server";
+import { seedFactory } from "../../../test/support/seed";
 
 // Connecting an MCP server: signing in through the popup, listing and attaching its tools, and
 // the agent calling one. Then a new URL and signing out each delete the credential. The web app
-// and the agent answer the server from test/e2e-server.ts; only its consent page, which the
+// and the agent answer the server from test/support/e2e-server.ts; only its consent page, which the
 // browser loads, is stubbed here.
 
 type SeedFactoryInput = Parameters<typeof seedFactory>[0];

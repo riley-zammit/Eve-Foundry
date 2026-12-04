@@ -1,12 +1,12 @@
 import { linkPlace } from "@foundry/factory/channels";
 import { expect, test, type Page } from "@playwright/test";
-import { db, resetDatabase, signInAs } from "../../../test/e2e";
-import { seedFactory } from "../../../test/seed";
+import { db, resetDatabase, signInAs } from "../../../test/support/e2e";
+import { seedFactory } from "../../../test/support/seed";
 import { DISCORD_INSTALL_URL, TELEGRAM_BOT_USERNAME } from "./bots";
 
 // Linking a bot channel from its inspector: the steps for each place it can answer, then how
 // people there message the factory once the bot gets the code. The bot's side is played by
-// linkPlace, which is what agent/lib/channel-routing.ts calls when a code arrives.
+// linkPlace, which is what agent/lib/channels/routing.ts calls when a code arrives.
 
 let factoryId: string;
 

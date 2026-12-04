@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { testDatabaseUrl } from "../../test/database";
+import { testDatabaseUrl } from "../../test/support/database";
 import { DISCORD_INSTALL_URL, TELEGRAM_BOT_USERNAME } from "./e2e/bots";
 
 const PORT = 3200;

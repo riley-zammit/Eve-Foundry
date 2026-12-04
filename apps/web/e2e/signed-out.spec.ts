@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { db, resetDatabase } from "../../../test/e2e";
+import { db, resetDatabase } from "../../../test/support/e2e";
 
 const EMAIL = "ada@example.com";
 const PASSWORD = "correct horse battery";

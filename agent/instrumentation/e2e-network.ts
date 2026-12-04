@@ -1,6 +1,6 @@
 import { defineInstrumentation } from "eve/instrumentation";
 
-// Under FOUNDRY_E2E the agent answers its outbound HTTP from test/e2e-server.ts, as the web app
+// Under FOUNDRY_E2E the agent answers its outbound HTTP from test/support/e2e-server.ts, as the web app
 // does in apps/web/instrumentation.ts. `next start` runs the agent in its own process, so it
 // needs its own server. It takes no events.
 //
@@ -21,8 +21,8 @@ export default defineInstrumentation({
         const requireFromRoot = createRequire(rootPackage);
         const { createJiti } = requireFromRoot("jiti") as typeof import("jiti");
         const jiti = createJiti(rootPackage);
-        const serverPath = join(root, "test/e2e-server.ts");
-        const { agentE2eServer, refuseUnhandledFrame } = await jiti.import<typeof import("../../test/e2e-server")>(serverPath);
+        const serverPath = join(root, "test/support/e2e-server.ts");
+        const { agentE2eServer, refuseUnhandledFrame } = await jiti.import<typeof import("../../test/support/e2e-server")>(serverPath);
         agentE2eServer.listen({ onUnhandledFrame: refuseUnhandledFrame });
     },
 });

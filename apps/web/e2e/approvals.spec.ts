@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { db, resetDatabase, signInAs, waitForSaved } from "../../../test/e2e";
-import { MCP_URL } from "../../../test/oauth-server";
-import { seedFactory } from "../../../test/seed";
+import { db, resetDatabase, signInAs, waitForSaved } from "../../../test/support/e2e";
+import { MCP_URL } from "../../../test/support/oauth-server";
+import { seedFactory } from "../../../test/support/seed";
 
 // A gated connection tool in chat: it asks before it runs, Deny refuses the call, Approve runs
 // it, and turning the gate off in the builder applies from the next message. The agent answers
-// the MCP server from test/e2e-server.ts. eve keeps approvals with its chat sessions in its local
+// the MCP server from test/support/e2e-server.ts. eve keeps approvals with its chat sessions in its local
 // workflow world (.eve/.workflow-data), not Postgres, so there's no approval row to check.
 // A turn waiting on an approval also stays open, so Stop is tested here too.
 

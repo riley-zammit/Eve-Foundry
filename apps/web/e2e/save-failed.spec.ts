@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { db, resetDatabase, signInAs } from "../../../test/e2e";
-import { seedFactory } from "../../../test/seed";
+import { db, resetDatabase, signInAs } from "../../../test/support/e2e";
+import { seedFactory } from "../../../test/support/seed";
 
 // A failed autosave: the builder says so, and a reload shows what the database kept. The builder
 // saves through server actions, which are POSTs carrying a `next-action` header, so aborting

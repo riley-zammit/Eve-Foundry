@@ -2,7 +2,7 @@
 // scoped tool each, or typed tools that run as written (web search and fetch, eve's browser tools).
 // The sandbox reaches only package mirrors, so nothing a CLI runs can reach the rest of the internet. Web search and
 // fetch run outside it, and the browser runs in a separate sandbox with internet access
-// (agent/lib/browser-tools.ts).
+// (agent/lib/plugins/browser.ts).
 // Like prebuilt tools, they live in code: agents store the plugin ids they use, and attaching a
 // plugin attaches everything in it. The sandbox template installs everything they need.
 
@@ -291,7 +291,7 @@ export const CLI_DEFAULT_TIMEOUT_SECONDS = 120;
 export const CLI_MAX_TIMEOUT_SECONDS = 600;
 export const CLI_MAX_SHOWN_IMAGES = 4;
 
-// What the model sees for a CLI's tool. The agent builds the tool from this (agent/lib/plugin-tools.ts)
+// What the model sees for a CLI's tool. The agent builds the tool from this (agent/lib/plugins/cli.ts)
 // and the builder shows it, so people can inspect exactly what a plugin hands the model.
 export function cliToolSpec(cli: PluginCli) {
     const programs = cli.programs.join(", ");

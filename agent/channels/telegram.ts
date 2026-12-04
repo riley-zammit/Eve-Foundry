@@ -1,6 +1,6 @@
 import { connectTelegramCredentials } from "@vercel/connect/eve";
 import { defaultTelegramAuth, telegramChannel, type TelegramMessage } from "eve/channels/telegram";
-import { routeMessage } from "../lib/channel-routing";
+import { routeMessage } from "../lib/channels/routing";
 
 // Foundry's Telegram bot. Each chat answers as the factory linked to it. The builder's link opens a
 // private chat with `/start <code>`, which links that chat.

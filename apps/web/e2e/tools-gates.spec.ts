@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { db, dragItemToAgent, resetDatabase, signInAs, waitForSaved } from "../../../test/e2e";
-import { seedFactory } from "../../../test/seed";
+import { db, dragItemToAgent, resetDatabase, signInAs, waitForSaved } from "../../../test/support/e2e";
+import { seedFactory } from "../../../test/support/seed";
 
 // Library tools in the builder: adding a template twice renames the second, a gate's settings
 // carry over to a duplicate, turning a gate off deletes it, and deleting a tool detaches it.

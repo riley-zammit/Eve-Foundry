@@ -1,7 +1,7 @@
 import { eveChannel, defaultEveAuth } from "eve/channels/eve";
 import { localDev, vercelOidc } from "eve/channels/auth";
 import { FACTORY_HEADER } from "@foundry/factory";
-import { builderSession, chatFactory } from "../lib/chat-access";
+import { builderSession, chatFactory } from "../lib/channels/chat-access";
 
 export default eveChannel({
     auth: [

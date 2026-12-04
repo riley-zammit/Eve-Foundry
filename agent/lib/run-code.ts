@@ -2,7 +2,7 @@ import { CLI_DEFAULT_TIMEOUT_SECONDS, CLI_MAX_SHOWN_IMAGES, CLI_MAX_TIMEOUT_SECO
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import { fitCommandOutput } from "./long-results";
-import { commandModelOutput, readImages } from "./plugin-tools";
+import { commandModelOutput, readImages } from "./plugins/cli";
 import { PYTHON } from "../sandbox";
 
 // Every agent's run_code tool. The model writes a script and it runs in the session's sandbox,

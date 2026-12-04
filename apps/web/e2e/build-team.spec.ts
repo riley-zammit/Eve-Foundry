@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { db, dragItemToAgent, resetDatabase, signInAs, waitForSaved } from "../../../test/e2e";
-import { seedFactory } from "../../../test/seed";
+import { db, dragItemToAgent, resetDatabase, signInAs, waitForSaved } from "../../../test/support/e2e";
+import { seedFactory } from "../../../test/support/seed";
 
 // Building a team in the builder: renaming the orchestrator, writing instructions, adding a skill
 // and attaching it, adding subagents up to the cap, and deleting. Each edit is checked after a

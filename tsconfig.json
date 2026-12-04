@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["agent/**/*.ts", "evals/**/*.ts", "packages/**/*.test.ts", "test/**/*.ts", "vitest.config.ts"]
+  "include": ["agent/**/*.ts", "evals/**/*.ts", "packages/*/test/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
 }

@@ -1,9 +1,9 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { db, resetDatabase, signInAs, waitForSaved } from "../../../test/e2e";
-import { rowsOf } from "../../../test/actions";
-import { signUpWithCookie } from "../../../test/accounts";
-import { MCP_URL } from "../../../test/oauth-server";
-import { seedFactory } from "../../../test/seed";
+import { db, resetDatabase, signInAs, waitForSaved } from "../../../test/support/e2e";
+import { rowsOf } from "../../../test/support/actions";
+import { signUpWithCookie } from "../../../test/support/accounts";
+import { MCP_URL } from "../../../test/support/oauth-server";
+import { seedFactory } from "../../../test/support/seed";
 
 // A second person, through the browser and the real chat channel, against a factory they don't
 // own: the builder shows them nothing of it, its sign-in won't start, and a save aimed at it is

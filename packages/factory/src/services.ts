@@ -1,5 +1,5 @@
 // Services Foundry connects to itself, for products with no MCP server we can use: its own OAuth
-// app signs in (src/auth/google.ts), and its own tools call the API (agent/lib/google-*.ts). A
+// app signs in (src/auth/google.ts), and its own tools call the API (agent/lib/services/). A
 // service is a connection like an MCP server, so agents attach it, allow its tools, and gate them
 // the same way. Every service signs in with Foundry's Google app for now.
 //
