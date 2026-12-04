@@ -6,8 +6,8 @@ import { commandModelOutput, readImages } from "./plugin-tools";
 import { PYTHON } from "../sandbox";
 
 // Every agent's run_code tool. The model writes a script and it runs in the session's sandbox,
-// which has no network access (agent/sandbox.ts). Data comes in as files: attachments, and tool
-// results too long to show the model.
+// which reaches only package mirrors (agent/sandbox.ts). Data comes in as files: attachments, and
+// tool results too long to show the model.
 
 const RUNNERS = {
     python: {
@@ -24,7 +24,7 @@ const RUNNERS = {
 const SCRIPTS_DIRECTORY = "/workspace/.code";
 
 export const runCodeTool = defineTool({
-    description: `Run a Python or JavaScript script in the sandbox, starting in /workspace. The sandbox has no internet access. Python has ${CODE_PYTHON_PACKAGES.join(", ")}. JavaScript runs on Node.js as an ES module, with only built-in modules. Files people attach are under /workspace/.eve/attachments/, and tool results too long to show you are saved under ${LONG_RESULTS_DIRECTORY}/. Write outputs under /workspace/out/. Output past 2000 lines or 50KB is cut to its end, and the full output is saved to a file.`,
+    description: `Run a Python or JavaScript script in the sandbox, starting in /workspace. The sandbox reaches only package mirrors: the script can install programs with apt-get, Python packages with pip, and JavaScript packages with npm, but can't reach the rest of the internet. Python has ${CODE_PYTHON_PACKAGES.join(", ")}. JavaScript runs on Node.js as an ES module. Files people attach are under /workspace/.eve/attachments/, and tool results too long to show you are saved under ${LONG_RESULTS_DIRECTORY}/. Write outputs under /workspace/out/. Output past 2000 lines or 50KB is cut to its end, and the full output is saved to a file.`,
     inputSchema: z.object({
         language: z.enum(["python", "javascript"]),
         code: z.string().min(1).describe("The whole script. Print what you need to see, such as counts and a few sample rows."),

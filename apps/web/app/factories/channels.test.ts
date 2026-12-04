@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signUpWithCookie } from "../../../../test/accounts";
 import { actAs } from "../../../../test/actions";
 import { resetDatabase } from "../../../../test/database";
-import { channelPlace, startChannelLink, unlinkChannel } from "./channels";
+import { channelBots, channelPlace, startChannelLink, unlinkChannel } from "./channels";
 
 vi.mock("next/headers", async () => (await import("../../../../test/actions")).nextHeaders);
 vi.mock("next/navigation", async () => (await import("../../../../test/actions")).nextNavigation);
@@ -52,24 +52,6 @@ describe("startChannelLink", () => {
         expect(saved.linkCode).toBe(linkCode.code);
     });
 
-    it("links to the Telegram bot with the code", async () => {
-        vi.stubEnv("TELEGRAM_BOT_USERNAME", "foundry_bot");
-        const channel = await createChannel("telegram");
-
-        const linkCode = await startChannelLink(factoryId, channel.id);
-
-        expect(linkCode.installUrl).toBe(`https://t.me/foundry_bot?start=${linkCode.code}`);
-    });
-
-    it("links to where the deployment says to add its Discord bot", async () => {
-        vi.stubEnv("DISCORD_INSTALL_URL", "https://discord.com/oauth2/authorize?client_id=1");
-        const channel = await createChannel("discord");
-
-        const linkCode = await startChannelLink(factoryId, channel.id);
-
-        expect(linkCode.installUrl).toBe("https://discord.com/oauth2/authorize?client_id=1");
-    });
-
     it("refuses the web chat, which has no bot", async () => {
         const channel = await createChannel("web");
 
@@ -78,6 +60,32 @@ describe("startChannelLink", () => {
         await expect(start).rejects.toThrow();
         const saved = await getDb().channel.findUniqueOrThrow({ where: { id: channel.id } });
         expect(saved.linkCode).toBeNull();
+    });
+});
+
+describe("channelBots", () => {
+    it("tells the builder where people add each bot", async () => {
+        vi.stubEnv("DISCORD_INSTALL_URL", "https://discord.com/oauth2/authorize?client_id=1");
+        vi.stubEnv("TELEGRAM_BOT_USERNAME", "foundry_bot");
+
+        const bots = await channelBots();
+
+        expect(bots).toEqual({
+            discordInstallUrl: "https://discord.com/oauth2/authorize?client_id=1",
+            telegramUsername: "foundry_bot",
+        });
+    });
+
+    it("has no bots until the deployment sets them up", async () => {
+        vi.stubEnv("DISCORD_INSTALL_URL", "");
+        vi.stubEnv("TELEGRAM_BOT_USERNAME", "");
+
+        const bots = await channelBots();
+
+        expect(bots).toEqual({
+            discordInstallUrl: null,
+            telegramUsername: null,
+        });
     });
 });
 

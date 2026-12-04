@@ -243,7 +243,7 @@ export function factoryTools(slot: number) {
             const gate = gateFor(agent.toolGates, name);
             return [name, withRunApproval(tool, gate, name)] as const;
         });
-        // Offline and working only on sandbox files, so it never asks.
+        // It reaches only package mirrors and works only on sandbox files, so it never asks.
         const codeEntry = [RUN_CODE_TOOL, runCodeTool] as const;
         const serviceEntries = agent.services.flatMap((connection) => serviceToolEntries(factoryId, connection, agent.toolGates));
         const visibleMcps = agent.mcps.filter(isVisibleMcp);

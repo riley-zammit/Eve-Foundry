@@ -133,17 +133,15 @@ export const CHANNEL_LABELS: Record<string, string> = {
     telegram: "Telegram",
 };
 
-// How to link a bot channel: add Foundry's bot, then send it the code from where it should answer.
-export const CHANNEL_LINK_STEPS: Record<BotChannelKind, { install: string; send: string }> = {
-    discord: {
-        install: "Add the bot to your Discord server.",
-        send: "Run /ask with this code in the server, or in a DM with the bot:",
-    },
-    telegram: {
-        install: "Open a chat with the bot. It sends the code for you.",
-        send: "Or send this code to the bot. In a group, send /start and the code:",
-    },
-};
+// Where a bot channel answers: where a group of people meets (a Discord server or Telegram group),
+// or one person's private chat with the bot.
+export type LinkPlace = "group" | "private";
+
+// Which kind of place a linked channel's place id is. Telegram gives groups negative ids.
+export function linkedPlace(kind: BotChannelKind, placeId: string): LinkPlace {
+    const isPrivate = kind === "discord" ? placeId.startsWith("dm:") : !placeId.startsWith("-");
+    return isPrivate ? "private" : "group";
+}
 
 export const DRAG_MIME = "application/foundry-item";
 

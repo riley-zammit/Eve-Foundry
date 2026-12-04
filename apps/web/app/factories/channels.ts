@@ -1,24 +1,28 @@
 "use server";
 
-import type { BotChannelKind } from "@foundry/factory";
 import * as links from "@foundry/factory/channels";
-import { requireFactoryOwner } from "../account";
+import { requireFactoryOwner, requireUser } from "../account";
 
 export type ChannelLinkCode = {
     code: string;
     expiresAt: number;
-    // Where people add Foundry's bot. Null until this deployment sets one for the platform.
-    installUrl: string | null;
+};
+
+// Foundry's bots on this deployment. Each is null until the deployment sets its bot up.
+export type ChannelBots = {
+    // Where people add the Discord bot to a server.
+    discordInstallUrl: string | null;
+    // The Telegram bot's username, without `@`.
+    telegramUsername: string | null;
 };
 
 // A code that links a bot channel to the place it's sent from. Replaces the channel's last code.
 export async function startChannelLink(factoryId: string, channelId: string): Promise<ChannelLinkCode> {
     await requireFactoryOwner(factoryId);
-    const { kind, code, expiresAt } = await links.startChannelLink(factoryId, channelId);
+    const { code, expiresAt } = await links.startChannelLink(factoryId, channelId);
     return {
         code,
         expiresAt,
-        installUrl: installUrl(kind, code),
     };
 }
 
@@ -33,11 +37,11 @@ export async function unlinkChannel(factoryId: string, channelId: string) {
     await links.unlinkChannel(factoryId, channelId);
 }
 
-// Telegram's link opens a private chat that sends the bot `/start <code>`.
-function installUrl(kind: BotChannelKind, code: string) {
-    if (kind === "telegram") {
-        const bot = process.env.TELEGRAM_BOT_USERNAME;
-        return bot ? `https://t.me/${bot}?start=${code}` : null;
-    }
-    return process.env.DISCORD_INSTALL_URL || null;
+// What a channel's linking steps point people to.
+export async function channelBots(): Promise<ChannelBots> {
+    await requireUser();
+    return {
+        discordInstallUrl: process.env.DISCORD_INSTALL_URL || null,
+        telegramUsername: process.env.TELEGRAM_BOT_USERNAME || null,
+    };
 }

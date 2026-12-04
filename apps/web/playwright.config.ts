@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { testDatabaseUrl } from "../../test/database";
+import { DISCORD_INSTALL_URL, TELEGRAM_BOT_USERNAME } from "./e2e/bots";
 
 const PORT = 3200;
 
@@ -47,6 +48,8 @@ export default defineConfig({
             // instead, so this covers subagents and tools that call a model.
             EVE_MOCK_AUTHORED_MODELS: "1",
             BETTER_AUTH_SECRET,
+            DISCORD_INSTALL_URL,
+            TELEGRAM_BOT_USERNAME,
             FOUNDRY_SECRETS_KEY: process.env.FOUNDRY_SECRETS_KEY ?? "",
             GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID ?? "",
             GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET ?? "",

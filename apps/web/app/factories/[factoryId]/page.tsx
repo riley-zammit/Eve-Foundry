@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireUser } from "../../account";
 import { listCatalog } from "../catalog";
+import { channelBots } from "../channels";
 import { listGatewayModels } from "../models";
 import { FactoryBuilder } from "./_components/FactoryBuilder";
 
@@ -22,9 +23,9 @@ async function FactoryBuilderWithFactory({ params }: Pick<PageProps<"/factories/
     const user = await requireUser();
     // Not awaited: the catalog streams in behind the builder, ready by the time the picker opens.
     const catalog = listCatalog();
-    const [factory, models] = await Promise.all([getFactory(factoryId, user.id), listGatewayModels()]);
+    const [factory, models, bots] = await Promise.all([getFactory(factoryId, user.id), listGatewayModels(), channelBots()]);
     if (!factory) {
         notFound();
     }
-    return <FactoryBuilder key={factory.id} initialFactory={factory} models={models} catalog={catalog} />;
+    return <FactoryBuilder key={factory.id} initialFactory={factory} models={models} catalog={catalog} bots={bots} />;
 }

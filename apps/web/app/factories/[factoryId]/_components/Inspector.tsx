@@ -1,7 +1,6 @@
 "use client";
 
 import {
-    BOT_CHANNEL_PLACES,
     CHANNEL_KINDS,
     cliToolSpec,
     headerKeys,
@@ -37,10 +36,10 @@ import {
     type ToolGate,
 } from "@foundry/factory";
 import { useEffect, useState, type ReactNode } from "react";
-import { channelPlace, startChannelLink, type ChannelLinkCode } from "../../channels";
+import { channelPlace, startChannelLink, type ChannelBots, type ChannelLinkCode } from "../../channels";
 import type { GatewayModel } from "../../models";
 import type { AgentTrace } from "./activity";
-import { attachedItems, CHANNEL_LABELS, CHANNEL_LINK_STEPS, gateDetail, connectionToolId, parseConnectionToolId, type AttachedItem, type Collection, type Selection } from "./builder";
+import { attachedItems, CHANNEL_LABELS, gateDetail, connectionToolId, linkedPlace, parseConnectionToolId, type AttachedItem, type Collection, type LinkPlace, type Selection } from "./builder";
 import { AttachedGroups } from "./ItemChip";
 import { ModelCapabilities, ModelPicker } from "./ModelPicker";
 import { ReferenceTextarea } from "./ReferenceTextarea";
@@ -66,6 +65,8 @@ type InspectorProps = {
     onRemovePlugin: (pluginId: string) => void;
     onAddPluginServer: (server: PluginServer) => void;
     onSignOut: (connectionId: string) => void;
+    // Foundry's bots on this deployment, for a channel's linking steps.
+    bots: ChannelBots;
     onChannelLinked: (channelId: string, placeId: string) => void;
     onUnlinkChannel: (channelId: string) => void;
     onRemove: (collection: Collection, id: string) => void;
@@ -1317,7 +1318,7 @@ function ReasoningTraces({ traces, isOrchestrator }: { traces: AgentTrace[]; isO
     );
 }
 
-function ChannelForm({ channel, factory, onEdit, onChannelLinked, onUnlinkChannel, onRemove }: InspectorProps & { channel: ChannelData }) {
+function ChannelForm({ channel, factory, bots, onEdit, onChannelLinked, onUnlinkChannel, onRemove }: InspectorProps & { channel: ChannelData }) {
     const otherChannels = factory.channels.filter((item) => item.id !== channel.id);
     const takenKinds = otherChannels.map((item) => item.kind);
     const availableKinds = CHANNEL_KINDS.filter((kind) => !takenKinds.includes(kind));
@@ -1339,7 +1340,7 @@ function ChannelForm({ channel, factory, onEdit, onChannelLinked, onUnlinkChanne
             </Field>
             <Toggle label="Enabled" checked={channel.enabled} onChange={(enabled) => edit({ enabled })} />
             {isBotChannelKind(channel.kind)
-                ? <ChannelLink key={channel.kind} kind={channel.kind} channel={channel} factoryId={factory.id} onLinked={onChannelLinked} onUnlink={onUnlinkChannel} />
+                ? <ChannelLink key={channel.kind} kind={channel.kind} channel={channel} factoryId={factory.id} bots={bots} onLinked={onChannelLinked} onUnlink={onUnlinkChannel} />
                 : <p className="text-xs text-zinc-500">The builder&apos;s chat. The Chat button on the orchestrator always works.</p>}
             <DeleteButton label="Delete channel" onClick={() => onRemove("channels", channel.id)} />
         </>
@@ -1348,24 +1349,54 @@ function ChannelForm({ channel, factory, onEdit, onChannelLinked, onUnlinkChanne
 
 const LINK_CHECK_MS = 3000;
 
-// A bot channel answers in the one place someone sent its code from.
+const stepsClass = "flex list-decimal flex-col gap-2 pl-4 text-xs text-zinc-300";
+const codeClass = "rounded bg-zinc-900 px-1 text-zinc-100";
+
+// What linking each place means, shown under the place picker.
+const LINK_PLACES = {
+    discord: {
+        group: {
+            label: "A Discord server",
+            detail: "Everyone in the server can message this factory with /ask. You add Foundry's bot to the server, then send it a one-time code from there.",
+        },
+        private: {
+            label: "A DM with the bot",
+            detail: "Only you can message this factory, in your DM with Foundry's bot. You send the bot a one-time code there.",
+        },
+    },
+    telegram: {
+        group: {
+            label: "A Telegram group",
+            detail: "Everyone in the group can message this factory. You add Foundry's bot to the group, and Telegram sends it a one-time code for you.",
+        },
+        private: {
+            label: "A private chat with the bot",
+            detail: "Only you can message this factory, in your chat with Foundry's bot. Telegram sends the bot a one-time code for you.",
+        },
+    },
+};
+
+// A bot channel answers in the one place someone sent its code from. Walks the owner through
+// adding the bot and sending the code, then says how people there reach the factory.
 function ChannelLink({
     kind,
     channel,
     factoryId,
+    bots,
     onLinked,
     onUnlink,
 }: {
     kind: BotChannelKind;
     channel: ChannelData;
     factoryId: string;
+    bots: ChannelBots;
     onLinked: (channelId: string, placeId: string) => void;
     onUnlink: (channelId: string) => void;
 }) {
     const [linkCode, setLinkCode] = useState<ChannelLinkCode | null>(null);
     const [error, setError] = useState("");
-    const place = BOT_CHANNEL_PLACES[kind];
-    const steps = CHANNEL_LINK_STEPS[kind];
+    // Discord channels mostly go in a server, Telegram ones in a private chat.
+    const [place, setPlace] = useState<LinkPlace>(kind === "discord" ? "group" : "private");
     const isWaiting = linkCode !== null && channel.placeId === null;
 
     // Checks until the bot gets the code, or the code expires.
@@ -1400,58 +1431,206 @@ function ChannelLink({
     }
 
     if (channel.placeId) {
-        return (
-            <ReadOnly label="Linked">
-                <span className="text-xs text-zinc-300">
-                    Answers in the {place} <code className="text-zinc-400">{channel.placeId}</code>.
-                </span>
-                <div>
-                    <button
-                        type="button"
-                        onClick={() => onUnlink(channel.id)}
-                        className="rounded-md border border-zinc-800 px-2.5 py-1 text-xs text-zinc-400 hover:border-red-900 hover:text-red-300"
-                    >
-                        Unlink
-                    </button>
-                </div>
-            </ReadOnly>
-        );
+        return <LinkedChannel kind={kind} placeId={channel.placeId} telegramUsername={bots.telegramUsername} onUnlink={() => onUnlink(channel.id)} />;
     }
-    if (!linkCode) {
-        return (
-            <ReadOnly label="Linked">
-                <span className="text-xs text-zinc-500">Not yet. Link a {place} so people there can message this factory.</span>
-                <div>
-                    <button
-                        type="button"
-                        onClick={() => void getCode()}
-                        className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-500"
-                    >
-                        Get a link code
-                    </button>
+    const places = LINK_PLACES[kind];
+    return (
+        <>
+            <Field label="Where should it answer?">
+                <select className={inputClass} value={place} onChange={(event) => setPlace(event.target.value === "group" ? "group" : "private")}>
+                    <option value="group">{places.group.label}</option>
+                    <option value="private">{places.private.label}</option>
+                </select>
+            </Field>
+            <p className="text-xs text-zinc-500">{places[place].detail}</p>
+            {linkCode ? (
+                <ReadOnly label="Send the code">
+                    <LinkSteps kind={kind} place={place} code={linkCode.code} bots={bots} />
+                    <span className="flex items-center gap-2 text-xs text-zinc-500">
+                        <Spinner />
+                        Waiting for the bot to get the code. It works once, until {timeOf(linkCode.expiresAt)}.
+                    </span>
+                </ReadOnly>
+            ) : (
+                <div className="flex flex-col gap-1">
+                    <div>
+                        <button
+                            type="button"
+                            onClick={() => void getCode()}
+                            className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-500"
+                        >
+                            Get a link code
+                        </button>
+                    </div>
+                    {error && <span className="text-xs text-amber-400">{error}</span>}
                 </div>
-                {error && <span className="text-xs text-amber-400">{error}</span>}
-            </ReadOnly>
-        );
-    }
+            )}
+        </>
+    );
+}
+
+// Like "3:42 PM", in the owner's own time zone.
+function timeOf(timestamp: number) {
+    return new Date(timestamp).toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+    });
+}
+
+// How to send the code from the place picked above.
+function LinkSteps({ kind, place, code, bots }: { kind: BotChannelKind; place: LinkPlace; code: string; bots: ChannelBots }) {
+    const { discordInstallUrl, telegramUsername } = bots;
+    const telegramBot = telegramUsername ? `@${telegramUsername}` : "Foundry's bot";
+    // Telegram sends the bot `/start <code>` from these: in a private chat, or in the group someone picks.
+    const telegramChatUrl = telegramUsername ? `https://t.me/${telegramUsername}?start=${code}` : null;
+    const telegramGroupUrl = telegramUsername ? `https://t.me/${telegramUsername}?startgroup=${code}` : null;
+    // A command in a group only reaches the bot when it names it.
+    const telegramCommand = `/start@${telegramUsername ?? "<bot username>"} ${code}`;
+    const pasteCode = (
+        <li className="flex flex-col gap-1">
+            Paste this code into the command&apos;s <b>message</b> box and press Enter:
+            <CopyableCode text={code} />
+        </li>
+    );
+
+    const steps = {
+        discord: {
+            group: (
+                <ol className={stepsClass}>
+                    <li>
+                        <MaybeLink href={discordInstallUrl}>Add Foundry&apos;s bot to your server</MaybeLink>, pick the server, and choose <b>Authorize</b>. You need the Manage Server permission there.
+                    </li>
+                    <li>In any channel the bot can see, type <code className={codeClass}>/ask</code> and pick the bot&apos;s command.</li>
+                    {pasteCode}
+                </ol>
+            ),
+            private: (
+                <ol className={stepsClass}>
+                    <li>
+                        Open a DM with the bot: in a server you share with it, click its name in the member list and choose <b>Message</b>. No shared server? <MaybeLink href={discordInstallUrl}>Add the bot to one of yours</MaybeLink> first.
+                    </li>
+                    <li>In the DM, type <code className={codeClass}>/ask</code> and pick the bot&apos;s command.</li>
+                    {pasteCode}
+                </ol>
+            ),
+        },
+        telegram: {
+            group: (
+                <div className="flex flex-col gap-2 text-xs text-zinc-300">
+                    <p>
+                        <MaybeLink href={telegramGroupUrl}>Add {telegramBot} to a group</MaybeLink> and pick the group. Telegram sends the bot the code there for you. You need permission to add members to the group.
+                    </p>
+                    <div className="flex flex-col gap-1">
+                        Bot already in the group? Send this there instead:
+                        <CopyableCode text={telegramCommand} />
+                    </div>
+                </div>
+            ),
+            private: (
+                <div className="flex flex-col gap-2 text-xs text-zinc-300">
+                    <p>
+                        <MaybeLink href={telegramChatUrl}>Open a chat with {telegramBot}</MaybeLink> and press <b>Start</b>. Telegram sends the bot the code for you.
+                    </p>
+                    <div className="flex flex-col gap-1">
+                        Already chatting with the bot? Send it this code instead:
+                        <CopyableCode text={code} />
+                    </div>
+                </div>
+            ),
+        },
+    };
+    return steps[kind][place];
+}
+
+// Where a linked channel answers, and how people there message the factory.
+function LinkedChannel({
+    kind,
+    placeId,
+    telegramUsername,
+    onUnlink,
+}: {
+    kind: BotChannelKind;
+    placeId: string;
+    telegramUsername: string | null;
+    onUnlink: () => void;
+}) {
+    const place = linkedPlace(kind, placeId);
+    const telegramAsk = `/ask@${telegramUsername ?? "<bot username>"}`;
+
+    const usage = {
+        discord: {
+            group: (
+                <>
+                    Answers in a Discord server (<code className="text-zinc-500">{placeId}</code>). Anyone there can type <code className={codeClass}>/ask</code> in a channel the bot can see, put their request in its <b>message</b> box, and press Enter. The bot replies in that channel.
+                </>
+            ),
+            private: (
+                <>
+                    Answers in your DM with the bot. Type <code className={codeClass}>/ask</code> there, put your request in its <b>message</b> box, and press Enter.
+                </>
+            ),
+        },
+        telegram: {
+            group: (
+                <>
+                    Answers in a Telegram group (<code className="text-zinc-500">{placeId}</code>). People there reply to one of the bot&apos;s messages, or start a message with <code className={codeClass}>{telegramAsk}</code>. If @mentions of the bot go unanswered, make it a group admin.
+                </>
+            ),
+            private: <>Answers in your private chat with the bot. Send it any message there.</>,
+        },
+    };
     return (
         <ReadOnly label="Linked">
-            <ol className="flex list-decimal flex-col gap-2 pl-4 text-xs text-zinc-300">
-                {linkCode.installUrl && (
-                    <li>
-                        <a href={linkCode.installUrl} target="_blank" rel="noreferrer" className="underline hover:text-zinc-100">{steps.install}</a>
-                    </li>
-                )}
-                <li className="flex flex-col gap-1">
-                    {steps.send}
-                    <code className="w-fit rounded bg-zinc-900 px-1.5 py-0.5 text-zinc-100 select-all">{linkCode.code}</code>
-                </li>
-            </ol>
-            <span className="flex items-center gap-2 text-xs text-zinc-500">
-                <Spinner />
-                Waiting for the code. It works once, for an hour.
-            </span>
+            <span className="text-xs text-zinc-300">{usage[kind][place]}</span>
+            <span className="text-xs text-zinc-500">Turn off Enabled to pause it without unlinking.</span>
+            <div>
+                <button
+                    type="button"
+                    onClick={onUnlink}
+                    className="rounded-md border border-zinc-800 px-2.5 py-1 text-xs text-zinc-400 hover:border-red-900 hover:text-red-300"
+                >
+                    Unlink
+                </button>
+            </div>
         </ReadOnly>
+    );
+}
+
+// A link when the deployment set one up, or else just its text.
+function MaybeLink({ href, children }: { href: string | null; children: ReactNode }) {
+    if (!href) {
+        return <>{children}</>;
+    }
+    return (
+        <a href={href} target="_blank" rel="noreferrer" className="underline hover:text-zinc-100">
+            {children}
+        </a>
+    );
+}
+
+const COPIED_MS = 1500;
+
+// Text to paste somewhere else, with a button that copies it.
+function CopyableCode({ text }: { text: string }) {
+    const [isCopied, setIsCopied] = useState(false);
+
+    async function copy() {
+        await navigator.clipboard.writeText(text);
+        setIsCopied(true);
+        setTimeout(() => setIsCopied(false), COPIED_MS);
+    }
+
+    return (
+        <span className="flex items-center gap-2">
+            <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-zinc-100 select-all">{text}</code>
+            <button
+                type="button"
+                onClick={() => void copy()}
+                className="rounded-md border border-zinc-800 px-2 py-0.5 text-xs text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+            >
+                {isCopied ? "Copied" : "Copy"}
+            </button>
+        </span>
     );
 }
 

@@ -1,10 +1,10 @@
 // Every agent can run code: one `run_code` tool (agent/lib/run-code.ts) and the skill below. It
-// runs in the session's sandbox, which has no network access, so it only works on files: what
+// runs in the session's sandbox, which reaches only package mirrors, so it works on files: what
 // people attach, and tool results too long to show the model.
 
 export const RUN_CODE_TOOL = "run_code";
 
-// What the sandbox's Python has, besides the standard library. There's no network to install more.
+// What the sandbox's Python starts with, besides the standard library. The model can pip install more.
 export const CODE_PYTHON_PACKAGES = ["pandas", "numpy", "matplotlib", "openpyxl"];
 
 // Where tools save a result too long to show the model, so code can read it.
@@ -17,12 +17,18 @@ export const RUN_CODE_SKILL = {
 
 Call \`run_code\` with a \`language\` (\`python\` or \`javascript\`) and the \`code\` to run. Each call runs a new script in the sandbox, starting in /workspace. Files stay between calls; variables don't, so save anything you need later to a file.
 
-## No internet
-The sandbox has no network access, so \`pip install\`, \`npm install\`, \`fetch\`, and \`requests\` fail. Get data with your other tools and connections, then work on it with code.
+## Internet
+The sandbox reaches only Ubuntu's, PyPI's, and npm's package servers. Everything else is blocked, so \`requests\`, \`urllib\`, and \`fetch\` can't load pages or call APIs. Get data with your other tools and connections, then work on it with code.
 
 ## What's installed
 - Python 3 with ${CODE_PYTHON_PACKAGES.join(", ")}.
-- JavaScript runs on Node.js as an ES module, so top-level \`await\` works. Only Node's built-in modules are available.
+- JavaScript runs on Node.js as an ES module, so top-level \`await\` works.
+
+## Installing more
+Install what a task needs from your script: with \`subprocess.run([...], check=True)\` in Python, or \`execSync("...", { stdio: "inherit" })\` from \`node:child_process\` in JavaScript.
+- Python packages: \`subprocess.run([sys.executable, "-m", "pip", "install", "<package>"], check=True)\`
+- JavaScript packages: \`npm install <package>\`. Scripts start in /workspace, so it installs into /workspace/node_modules, where every script finds it. A static \`import\` loads before the install runs, so import the package in a later call, or with \`await import()\` after installing.
+- Programs: \`sudo apt-get update\` once, then \`sudo DEBIAN_FRONTEND=noninteractive apt-get install -y <package>\`.
 
 ## Files
 - Files people attach are under \`/workspace/.eve/attachments/<hash>/<name>\`. Use the exact path from the attachment label. Never overwrite an attachment.

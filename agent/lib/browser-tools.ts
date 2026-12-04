@@ -6,7 +6,7 @@ import { defineTool, toolOutput, toolOutputPart, type ToolContext, type ToolDefi
 import { withLongResults } from "./long-results";
 
 // The browser plugin's tools are eve's agent-browser tools, renamed `browser_<tool>`. They don't run
-// in the session's sandbox, which has no network access (agent/sandbox.ts). Each session gets a
+// in the session's sandbox, which reaches only package mirrors (agent/sandbox.ts). Each session gets a
 // second Vercel Sandbox, with internet access, that only holds the browser. Nothing crosses from
 // the session's sandbox into it, so websites only see what the model types into these tools.
 

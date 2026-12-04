@@ -13,7 +13,7 @@ One shared, multi-tenant eve deployment serves every factory. Factories are data
 | Services (Gmail, Calendar, Sheets) | our own tools in the runtime, offered through dynamic tools | Yes (add/sign in only) |
 | Tools (decide, generate_image, …) | templates shipped in runtime, library rows per factory via dynamic tools | Yes (add/config only) |
 | Plugins (bundled tools + skills) | catalog in code, CLIs baked into the sandbox template | Yes (toggle/config only) |
-| Custom code | `run_code` on every agent: model-written Python or JavaScript in the offline sandbox | No (always on) |
+| Custom code | `run_code` on every agent: model-written Python or JavaScript in the session sandbox | No (always on) |
 | Schedules | `defineDynamicSchedules` (experimental) | Yes |
 | Subagents | pre-declared generic slots | Partly |
 | Channels | all channels shipped, gated per factory | Partly |
@@ -25,7 +25,7 @@ Later: compile a factory's config into a standalone eve project for export or de
 - **Subagents:** use a fixed number of generic slots (`agent/subagents/subagent_N/`) whose files are all dynamic. Slot count and nesting depth are capped. A deeper or larger setup can call another factory as a remote agent.
 - **Channels:** every channel is installed; a factory's enabled flag gates incoming messages in channel auth/hooks. v1 uses Foundry-owned bots on platforms where anyone can add the bot themselves (Discord and Telegram), so a place on a platform (a Discord server or DM, a Telegram chat) answers as at most one factory. See [Bot channels](#bot-channels). Bring-your-own bots later need custom channels with per-factory routes.
 - **User MCPs:** supported. Credentials are read for each call, never put in memos, prompts, or the sandbox. Block private/metadata IPs and require https. Treat MCP tools as untrusted and use approvals for writes.
-- **No network in the sandbox:** every session's Vercel Sandbox is `deny-all`, on localhost too, because the model writes the code that runs there. Data gets in only as files our tools write. Network access goes through connections and tools, which run in the agent runtime.
+- **Only package mirrors in the sandbox:** every session's Vercel Sandbox, on localhost too, reaches only Ubuntu's apt mirrors, PyPI, and npm, because the model writes the code that runs there. It can install programs and Python packages, but other data gets in only as files our tools write. All other network access goes through connections and tools, which run in the agent runtime.
 - **Long results:** like pi, the model sees at most 2000 lines or 50KB of a tool result. See [Long results](#long-results).
 - **Connection sign-in:** happens in the builder, never in a chat, so agents never handle tokens and scheduled turns can use the sign-in. A sign-in belongs to the connection, not to whoever is chatting (`principalType: "app"`). See [Connection sign-in](#connection-sign-in).
 - **Tenant isolation:** all config loading goes through one tenant-scoped loader. A bug there leaks data across factories, so test it heavily.
@@ -33,7 +33,7 @@ Later: compile a factory's config into a standalone eve project for export or de
 - **Prompt cache:** switching models mid-session reduces cache reuse.
 - **Accounts:** people sign up with an email and password, and each factory belongs to the person who made it. No teams or sharing yet. See [Accounts](#accounts).
 - **`web_search` per agent:** eve's `web_search` is a provider tool and can only be static, so it can't be switched on per agent. The Web Search plugin's is a `defineTool` that runs the same AI Gateway Exa search (see [Plugins](#plugins)).
-- **Browser, the one sandbox with internet:** the opt-in Browser plugin runs Chromium in a second Vercel Sandbox per session with full internet access, apart from the offline one. Nothing crosses from the offline sandbox into it, so websites only see what the model types into the browser tools. Prompt injection can still lead the model to type in data from connections or the conversation, so the plugin carries a warning, the builder asks before adding it, and its tools can be gated. See [Browser](#browser).
+- **Browser, the one sandbox with internet:** the opt-in Browser plugin runs Chromium in a second Vercel Sandbox per session with full internet access, apart from the session's own. Nothing crosses from the session's sandbox into it, so websites only see what the model types into the browser tools. Prompt injection can still lead the model to type in data from connections or the conversation, so the plugin carries a warning, the builder asks before adding it, and its tools can be gated. See [Browser](#browser).
 
 ## Implementation (v1)
 - **Layout:** npm workspaces. The root is the eve agent (`agent/`). `apps/web` is the Next.js builder. `packages/factory` holds the Prisma schema and client, the shared types and constants (`src/index.ts`), the database reads (`src/db.ts`), secret encryption (`src/secrets.ts`), builder accounts (`src/accounts.ts`), and connection sign-in (`src/auth/`).
@@ -101,7 +101,7 @@ Every way a plugin or catalog listing describes an MCP server, and what Foundry 
 | https URL | `"url": "https://mcp.notion.com/mcp"` | Notion, Linear, Atlassian, Stripe, HubSpot | ~219, plus 74 on ClawHub | A connection to the URL. |
 | No URL, named after a service | `"gmail": { "type": "http" }` | Gmail, Google Calendar | 8 | A service connection when the name matches one of Foundry's (`toConnectionSlug`). Google Drive, Snowflake, Databricks, Benchling, and Informatica don't, so they're left out. |
 | Settings in the URL | `"${JFROG_URL}/mcp"`, `"${user_config.server_url}"`, `"https://${DD_MCP_DOMAIN:-not-setup}/v1/mcp"` | JFrog, ActiveCampaign, Datadog's plugin, Logfire, AWS DevOps Agent, Sourcegraph, SigNoz | 7 | Left out for now. Needs non-secret settings on the connection. |
-| Local program | `"command": "npx", "args": [...]`, often with `env` | Playwright, Firebase, Cloud SQL, Looker, Pinecone | 66 | Left out. The sandbox has no network, and nothing else runs programs. |
+| Local program | `"command": "npx", "args": [...]`, often with `env` | Playwright, Firebase, Cloud SQL, Looker, Pinecone | 66 | Left out. The sandbox reaches only package mirrors, and nothing else runs programs. |
 | localhost URL | `"url": "http://127.0.0.1:5000/mcp"` | Autodesk Fusion, CockroachDB toolbox | 3 | Left out: `isAllowedMcpUrl` refuses it. |
 | Old SSE transport | `"type": "sse"` | PayPal sandbox | 1 | Left out: Foundry's client (`src/mcp.ts`) only speaks Streamable HTTP. |
 
@@ -513,12 +513,12 @@ Session state, which eve keeps:
   6. Fixing lint.
 
 ## Sandboxes
-Each session gets its own Vercel Sandbox (`agent/sandbox.ts`), in production and on localhost, opened with `networkPolicy: "deny-all"`. A declared subagent falls back to eve's default sandbox, which has network access, never to the root's, so each helper slot re-exports the root's sandbox file and gets its own sandbox set up the same way. Nothing in it can reach the internet, so model-written code can't send data anywhere. The build's `prepare` has network access and bakes in every plugin's packages plus a Python venv (`CODE_PYTHON_PACKAGES`). Running it locally needs a linked Vercel project.
+Each session gets its own Vercel Sandbox (`agent/sandbox.ts`), in production and on localhost, opened with a network policy that allows only Ubuntu's apt mirrors, PyPI, and npm. A declared subagent falls back to eve's default sandbox, which has network access, never to the root's, so each helper slot re-exports the root's sandbox file and gets its own sandbox set up the same way. Model-written code can install programs and Python and JavaScript packages, but can't reach the rest of the internet. Existing sessions keep the policy their sandbox opened with. The build's `prepare` has network access and bakes in every plugin's packages plus a Python venv (`CODE_PYTHON_PACKAGES`). Running it locally needs a linked Vercel project.
 
 We wrap sandbox capabilities in tools. There's no general `bash`: the agent starts only programs a plugin allows, or runs a script through `run_code`.
 
 ### Running code
-Every agent has `run_code` and its `running_code` skill (`packages/factory/src/code.ts`), so it can always work on data too big to read. `agent/lib/run-code.ts` writes the script to `/workspace/.code/` and runs it with the venv's Python or with Node as an ES module. Files persist between calls; nothing else does. `show` returns images it made, like a CLI's. It never asks for approval: it's offline and only touches sandbox files. `run_code` is a reserved name for library tools.
+Every agent has `run_code` and its `running_code` skill (`packages/factory/src/code.ts`), so it can always work on data too big to read. `agent/lib/run-code.ts` writes the script to `/workspace/.code/` and runs it with the venv's Python or with Node as an ES module. Scripts install what they need with `pip`, `npm`, and `sudo apt-get`, run from the script. npm packages go in `/workspace/node_modules`, where scripts in `/workspace/.code/` find them. Files persist between calls; nothing else does. `show` returns images it made, like a CLI's. It never asks for approval: it reaches only package mirrors and only touches sandbox files. `run_code` is a reserved name for library tools.
 
 ### Long results
 Like pi, the model sees at most 2000 lines or 50KB of a tool result (`agent/lib/long-results.ts`).

@@ -2,9 +2,13 @@ import { CODE_PYTHON_PACKAGES, PLUGINS } from "@foundry/factory";
 import { defineSandbox, type SandboxSession } from "eve/sandbox";
 import { VercelSandbox } from "eve/sandbox/vercel";
 
-// Every session runs in its own Vercel Sandbox with no network access, in production and on
-// localhost alike: the model writes the code that runs there, so nothing in it may reach the
-// internet. Data reaches the sandbox only as files our tools write.
+// Every session runs in its own Vercel Sandbox, in production and on localhost alike. The model
+// writes the code that runs there, so it reaches only the package mirrors below, enough to install
+// programs with apt-get, Python packages with pip, and JavaScript packages with npm. Other data
+// reaches the sandbox only as files our tools write.
+
+// Ubuntu's mirrors come from the eve image's /etc/apt/sources.list.d/ubuntu.sources.
+const PACKAGE_MIRRORS = ["archive.ubuntu.com", "security.ubuntu.com", "pypi.org", "files.pythonhosted.org", "registry.npmjs.org"];
 
 // Everything plugins run is baked into the snapshot during the build, which has network access,
 // so a factory can turn any plugin on without an install at chat time.
@@ -32,4 +36,4 @@ async function runOrThrow(sandbox: SandboxSession, command: string) {
 
 export const environment = VercelSandbox.environment({ prepare: installPlugins });
 
-export default defineSandbox(() => environment.open({ networkPolicy: "deny-all" }));
+export default defineSandbox(() => environment.open({ networkPolicy: { allow: PACKAGE_MIRRORS } }));

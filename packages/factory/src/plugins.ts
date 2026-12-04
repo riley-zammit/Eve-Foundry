@@ -1,6 +1,6 @@
 // Plugins bundle tools with the skills that teach an agent to use them: sandbox CLIs we wrap in one
 // scoped tool each, or typed tools that run as written (web search and fetch, eve's browser tools).
-// The sandbox has no network access, so nothing a CLI runs can reach the internet. Web search and
+// The sandbox reaches only package mirrors, so nothing a CLI runs can reach the rest of the internet. Web search and
 // fetch run outside it, and the browser runs in a separate sandbox with internet access
 // (agent/lib/browser-tools.ts).
 // Like prebuilt tools, they live in code: agents store the plugin ids they use, and attaching a

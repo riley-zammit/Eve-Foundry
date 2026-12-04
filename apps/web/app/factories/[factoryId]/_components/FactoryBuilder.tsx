@@ -45,7 +45,7 @@ import {
     saveTool,
     saveToolGate,
 } from "../../actions";
-import { unlinkChannel } from "../../channels";
+import { unlinkChannel, type ChannelBots } from "../../channels";
 import { listMcpTools, signOutOfConnection, type McpToolList } from "../../connect";
 import type { GatewayModel } from "../../models";
 import type { Catalog } from "../../catalog";
@@ -106,10 +106,12 @@ export function FactoryBuilder({
     initialFactory,
     models,
     catalog,
+    bots,
 }: {
     initialFactory: FactoryData;
     models: GatewayModel[];
     catalog: Promise<Catalog>;
+    bots: ChannelBots;
 }) {
     const [factory, setFactory] = useState(initialFactory);
     const [selection, setSelection] = useState<Selection>(null);
@@ -947,6 +949,7 @@ export function FactoryBuilder({
                             onRemovePlugin={removeCatalogPlugin}
                             onAddPluginServer={addPluginServer}
                             onSignOut={signOut}
+                            bots={bots}
                             onChannelLinked={setChannelPlace}
                             onUnlinkChannel={unlink}
                             onRemove={remove}

@@ -9,7 +9,7 @@ A visual builder for teams of AI agents, built on [eve](https://eve.dev). No cod
 - **Build a team of agents.** A lead agent takes every request and hands work to up to three helper agents.
 - **Choose each agent's AI model and instructions**, including models from OpenAI, Anthropic, and Google. Instructions are written in plain language.
 - **Teach skills.** Write down know-how once, like "how we reply to support tickets", and give it to any agent.
-- **Give agents abilities.** They can search the web, read pages, run Python and JavaScript to analyze data, create images and short videos, and edit images and video. Code runs in a sandbox with no internet access. The opt-in Browser plugin drives a real browser in a separate sandbox that does have internet access.
+- **Give agents abilities.** They can search the web, read pages, run Python and JavaScript to analyze data, create images and short videos, and edit images and video. Code runs in a sandbox that reaches only package mirrors, so it can install programs with apt-get and packages with pip and npm. The opt-in Browser plugin drives a real browser in a separate sandbox that does have internet access.
 - **Connect your apps.** Sign in to Gmail, Google Calendar, Google Sheets, and hundreds of other services so agents can send emails, book meetings, and update spreadsheets.
 - **Chat and tweak as you go.** Talk to your team from the builder. Changes save automatically and apply from the next message.
 - **Keep your factories private.** Sign up with an email and password; only you can open, edit, or chat with your factories.
@@ -92,23 +92,124 @@ Until Google verifies the app, sign-in shows an "unverified app" warning, is cap
 
 ## Channels
 
-Discord and Telegram each run on one Foundry bot shared by every factory (`agent/channels/`). Anyone can add these bots themselves, so there's no install flow to build. Slack and Teams need one per workspace, so they're left out for now. [Vercel Connect](https://vercel.com/docs/connect) holds each bot's credentials, so a deployment needs a linked Vercel project. Set up each platform once, with `DISCORD_BOT_TOKEN` and `TELEGRAM_BOT_TOKEN` exported in your shell (setup doesn't read `.env.local`):
+People can message a factory from Discord or Telegram. Each platform runs on one Foundry bot shared by every factory (`agent/channels/`). Anyone can add these bots themselves, so there's no install flow to build. Slack and Teams need one bot per workspace, so they're left out for now.
+
+Connecting a channel takes two parts:
+
+1. **Once per deployment, you set up the bots** and connect them to the agent (steps 1 to 5). [Vercel Connect](https://vercel.com/docs/connect) holds each bot's token and forwards its messages to the deployed agent.
+2. **Each factory owner links a place** to their factory with a code from the builder. A place is a Discord server, a DM with the Discord bot, or a Telegram chat. See [Link a factory](#link-a-factory).
+
+Before you start:
+
+- Link the Vercel project and sign in to the Vercel CLI (see [Vercel](#vercel)). Setup creates the Connect connectors on the project's team.
+- Connect forwards bot messages to the production deployment, never to localhost. Production reads its own database, so test links from the deployed builder. A code from your local builder lives in the dev database, and the bot won't find it.
+
+### 1. Create the Discord bot
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), choose **New Application**. People see its name and icon, so call it something like "Foundry".
+2. Under **Bot**, keep **Public Bot** on so anyone can add it. Choose **Reset Token** and copy the token.
+3. Leave everything else. Setup sets the Interactions Endpoint URL, registers the slash command, and makes the install URL.
+
+### 2. Create the Telegram bot
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather) and send `/newbot`.
+2. Give it a display name, like "Foundry", and a username ending in `bot`, like `foundry_agents_bot`. The username becomes `TELEGRAM_BOT_USERNAME` in step 4.
+3. Copy the token BotFather replies with.
+4. Leave BotFather's defaults: groups allowed (`/setjoingroups`) and group privacy on (`/setprivacy`).
+
+### 3. Connect the bots to the agent
+
+Setup writes its own channel files and won't write over existing ones. Foundry's files hold its routing hooks, so move them aside, run setup, then put them back:
 
 ```bash
-mv agent/channels/discord.ts agent/channels/telegram.ts /tmp/   # setup won't write over them
-eve add channel/discord --skip-install    # choose the slash command, named ask
-eve add channel/telegram --skip-install   # connector names are unique per team, e.g. foundry-telegram
-mv /tmp/discord.ts /tmp/telegram.ts agent/channels/             # keep Foundry's routing hooks
+mv agent/channels/discord.ts agent/channels/telegram.ts /tmp/
+eve add channel/discord --skip-install
+eve add channel/telegram --skip-install
 ```
 
-Setup writes its own channel files, so put Foundry's back afterward. If setup named a connector other than the one in the file, like `discord/foundry`, put its name in the file's `connect…Credentials(...)` call. Then deploy.
+Answer the Discord setup like this:
 
-Set these in the Vercel project:
+- **How should people reach the agent in Discord?** A slash command. Foundry's Discord channel has no Gateway relay, so DMs and mentions wouldn't reach it.
+- **Discord bot token:** the token from step 1. Paste it, or export `DISCORD_BOT_TOKEN` before running setup. Setup reads your shell, not `.env.local`.
+- **Discord command name:** `ask`. The builder tells people to run `/ask`.
+- **Discord command description:** up to 100 characters, like "Ask this server's Foundry factory".
+- **Vercel project:** the linked Foundry project.
 
-- `DISCORD_INSTALL_URL`: the bot install URL that setup prints. The builder links to it.
-- `TELEGRAM_BOT_USERNAME`: the bot's username, without `@`. The builder's link opens a chat with it, and the Telegram channel needs it to notice mentions in groups.
+Setup ends by printing the **Discord bot install URL**. Copy it for step 4.
 
-To link a factory, select its channel in the builder, choose **Get a link code**, add the bot, and send the code from the place it should answer. Each server or chat answers as one factory.
+Answer the Telegram setup like this:
+
+- **How would you like to configure Telegram?** Set up Vercel Connect.
+- **Telegram bot token:** the token from step 2, pasted or exported as `TELEGRAM_BOT_TOKEN`.
+- **Name your Telegram connector:** a name that's free on your Vercel team, like `foundry-telegram`. Connector names are unique per team, so the suggested one can clash with the Discord connector.
+
+See which connector names setup used, then put Foundry's files back:
+
+```bash
+grep -h "Credentials(" agent/channels/discord.ts agent/channels/telegram.ts
+mv /tmp/discord.ts /tmp/telegram.ts agent/channels/
+```
+
+Foundry's files use `discord/foundry` and `telegram/foundry-telegram`. If setup used another name, put it in that file's `connect…Credentials(...)` call. Neither token goes in `.env.local` or Vercel: Connect keeps them.
+
+### 4. Set the environment variables and deploy
+
+Add these to the Vercel project's Production environment, and to Development if you want the links in your local builder too:
+
+- `DISCORD_INSTALL_URL`: the install URL from step 3, like `https://discord.com/oauth2/authorize?client_id=…&scope=bot%20applications.commands&permissions=3072`. The builder's **Add the bot to your Discord server** link opens it.
+- `TELEGRAM_BOT_USERNAME`: the bot's username, without `@`. The builder's **Open a chat with the bot** link opens a chat with it, and the Telegram channel needs it to notice mentions and `/command@bot` in groups.
+
+```bash
+npx vercel env add DISCORD_INSTALL_URL production
+npx vercel env add TELEGRAM_BOT_USERNAME production
+npm run deploy
+```
+
+Without them, the builder still gives out codes, just without a link to add the bot.
+
+### 5. Check the bots reach the agent
+
+- **Discord:** open the install URL, pick a test server, and authorize. Run `/ask message: hi` in a channel. A new slash command can take up to an hour to show up.
+- **Telegram:** open `https://t.me/<bot username>` and send `hi`.
+
+Each bot should reply that the place isn't linked to a Foundry factory yet. That reply means the bot reaches the agent.
+
+### Link a factory
+
+In the builder:
+
+1. Open the factory and choose **+ Channel** in the library. A channel card appears on the left of the canvas, feeding the orchestrator.
+2. Select the card and pick **Discord** or **Telegram** under **Platform**. A factory has at most one channel per platform. Keep **Enabled** on.
+3. Choose **Get a link code**. The code looks like `foundry-ab3cd4ef5g`. It works once, for an hour, and a new code replaces the last one.
+4. Send the code from the place the factory should answer:
+    - **Discord server:** follow **Add the bot to your Discord server**, pick the server, and authorize. You need Manage Server there. Then run `/ask message: <code>` in any channel the bot can see.
+    - **Discord DM:** open a DM with the bot from the member list of a server you share, and run `/ask message: <code>`.
+    - **Telegram private chat:** follow **Open a chat with the bot** and press **Start**. Telegram sends the code for you. You can also paste the code into the chat.
+    - **Telegram group:** add the bot to the group (Add Members, then search its username), and send `/start@<bot username> <code>`.
+5. The builder checks every few seconds. Once the bot gets the code, the channel shows where it answers, and the bot replies that it's connected.
+
+After that, people message the factory like this, and every message goes to its orchestrator:
+
+- **Discord:** `/ask message: <request>` in any channel of the server, or in the DM.
+- **Telegram:** any message in a private chat. In a group, a command like `/ask@<bot username> <request>`, a reply to the bot, or an @mention. Telegram's group privacy only promises commands and replies to the bot, so if mentions go unanswered, make the bot a group admin.
+
+To change a link:
+
+- **Unlink** on the channel frees the place. Changing the channel's platform or deleting the channel unlinks it too.
+- A channel answers in one place. Sending a new code from somewhere else moves it there.
+- A place answers as one factory. To move it to another factory, unlink it in the first one.
+- Turning **Enabled** off pauses the channel: the bot ignores messages from the place but keeps the link.
+
+### Troubleshooting
+
+- **"That link code doesn't work."** The code expired, was already used, or is for the other platform. Get a new one.
+- **"This … is already linked to another factory."** Unlink it in that factory first.
+- **"This … isn't linked to a Foundry factory yet."** The bot works. Send a link code from this place.
+- **The builder keeps waiting for the code.** The bot looks codes up in production's database, so get the code from the deployed builder. In a Telegram group, use `/start@<bot username>`: plain `/start` only reaches the bot if it was the last bot to post there.
+- **`/ask` doesn't show up in Discord.** A new global command can take up to an hour to appear.
+- **The Discord bot doesn't post in a channel.** It needs View Channel and Send Messages there.
+- **A Telegram group stopped answering.** A group that becomes a supergroup gets a new chat id. Link it again.
+- **Nothing reaches the agent.** Check that the connector names in `agent/channels/` match the connectors in Vercel Connect, then deploy.
 
 ## Deploy
 
