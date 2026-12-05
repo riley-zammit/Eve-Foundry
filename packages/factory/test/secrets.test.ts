@@ -7,7 +7,7 @@ import { decryptSecret, encryptSecret, loadConnectionHeaders, loadPluginEnv, sto
 
 const BAD_KEY_MESSAGE = "openssl rand -base64 32";
 // No plugin declares env vars yet, and storePluginSecret doesn't check names, so any name works.
-const PLUGIN_ID = "image_editing";
+const PLUGIN_ID = "browser";
 const SECRET_NAME = "API_TOKEN";
 
 function createFactory(name: string) {

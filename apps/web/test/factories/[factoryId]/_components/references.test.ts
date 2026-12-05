@@ -83,8 +83,6 @@ describe("referenceOptions", () => {
         expect(references).toEqual([
             "skill:triage",
             "plugin:web_search",
-            "plugin:image_editing",
-            "plugin:video_editing",
             "plugin:browser",
             "plugin:sentry_tools",
             "tool:classify",

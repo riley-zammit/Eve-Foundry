@@ -1,8 +1,8 @@
 "use client";
 
-import { CHANNEL_KINDS, PLUGINS, PREBUILT_TOOLS, SERVICES, SUBAGENT_SLOTS, type FactoryData, type FolderCollection, type LibraryFolder, type Plugin } from "@foundry/factory";
-import { useState, type DragEvent, type ReactNode } from "react";
-import { DRAG_MIME, gateDetail, ITEM_COLORS, sectionDragType, type LibraryItem, type Selection } from "./builder";
+import { CHANNEL_KINDS, isPluginId, PLUGINS, SUBAGENT_SLOTS, type FactoryData, type FolderCollection, type LibraryFolder } from "@foundry/factory";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { ATTACHED_GROUPS, DRAG_MIME, ITEM_COLORS, searchToolkit, sectionDragType, toolkitEntries, withGate, type LibraryItem, type Selection, type ToolkitEntry } from "./builder";
 import type { CatalogKind } from "./catalog-kind";
 import { useStoredState } from "./useStoredState";
 
@@ -20,8 +20,8 @@ type Row = {
 };
 
 // Left sidebar: buttons that add cards to the canvas, then the agent toolkit: skills, plugins, tools,
-// and connections that get dragged onto agents. Each toolkit section folds away, and items can be
-// filed into folders.
+// and connections that get dragged onto agents. Each toolkit section folds away, items can be
+// filed into folders, and one search narrows every section at once.
 export function Library({
     factory,
     selection,
@@ -48,9 +48,26 @@ export function Library({
     const [isCollapsed, setIsCollapsed] = useStoredState("foundry:library-collapsed", false);
     const [openSections, setOpenSections] = useStoredState<Record<string, boolean>>("foundry:library-sections", {});
     const [renamingId, setRenamingId] = useState<string | null>(null);
+    const [query, setQuery] = useState("");
+    const searchRef = useRef<HTMLInputElement>(null);
     const subagentCount = factory.agents.length - 1;
     const hasFreeSlot = subagentCount < SUBAGENT_SLOTS.length;
     const hasFreeChannel = factory.channels.length < CHANNEL_KINDS.length;
+
+    // `/` jumps to the search, unless someone is typing somewhere else.
+    useEffect(() => {
+        function onKeyDown(event: KeyboardEvent) {
+            const target = event.target as HTMLElement;
+            const isTyping = target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+            if (event.key !== "/" || isTyping || !searchRef.current) {
+                return;
+            }
+            event.preventDefault();
+            searchRef.current.focus();
+        }
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
 
     if (isCollapsed) {
         return (
@@ -70,6 +87,16 @@ export function Library({
             </aside>
         );
     }
+
+    const entries = toolkitEntries(factory);
+    const isSearching = query.trim() !== "";
+    const matches = searchToolkit(entries, query);
+    const addActions = {
+        skills: onAddSkill,
+        plugins: () => onOpenCatalog("plugins"),
+        tools: onAddTool,
+        connections: () => onOpenCatalog("connections"),
+    };
 
     function isOpen(key: string) {
         return openSections[key] ?? DEFAULT_OPEN[key] ?? true;
@@ -130,6 +157,7 @@ export function Library({
     }
 
     // Folders first, then loose items. Dropping anywhere outside a folder takes an item out.
+    // A search hides folders with nothing that matches and opens the rest.
     function foldered(collection: FolderCollection, rows: Row[]) {
         const sectionFolders = factory.folders.filter((folder) => folder.collection === collection);
         const folderedIds = sectionFolders.flatMap((folder) => folder.itemIds);
@@ -138,11 +166,15 @@ export function Library({
             <SectionDropZone collection={collection} hasFolders={sectionFolders.length > 0} onDropItem={(itemId) => moveItem(collection, itemId, null)}>
                 {sectionFolders.map((folder) => {
                     const folderRows = rows.filter((row) => folder.itemIds.includes(row.id));
+                    if (isSearching && folderRows.length === 0) {
+                        return null;
+                    }
                     return (
                         <FolderRow
                             key={folder.id}
                             folder={folder}
                             count={folderRows.length}
+                            isForcedOpen={isSearching}
                             isRenaming={renamingId === folder.id}
                             onStartRename={() => setRenamingId(folder.id)}
                             onRename={(name) => renameFolder(folder.id, name)}
@@ -158,95 +190,27 @@ export function Library({
         );
     }
 
-    const skillRows = factory.skills.map((skill) => ({
-        id: skill.id,
-        node: (
-            <LibraryRow
-                item={{
-                    collection: "skills",
-                    id: skill.id,
-                }}
-                name={skill.name}
-                detail={skill.description}
-                isSelected={selection?.id === skill.id}
-                onSelect={() => onSelect({
-                    collection: "skills",
-                    id: skill.id,
-                })}
-            />
-        ),
-    }));
-    const builtInRows = Object.entries(PLUGINS).map(([pluginId, plugin]) => ({
-        id: pluginId,
-        node: (
-            <PluginRow
-                pluginId={pluginId}
-                plugin={plugin}
-                factory={factory}
-                selection={selection}
-                onSelect={onSelect}
-            />
-        ),
-    }));
-    // Catalog plugins bring skills only.
-    const installedRows = factory.installedPlugins.map((plugin) => ({
-        id: plugin.id,
-        node: (
-            <PluginRow
-                pluginId={plugin.id}
-                plugin={{
-                    ...plugin,
-                    clis: [],
-                    tools: [],
-                }}
-                factory={factory}
-                selection={selection}
-                onSelect={onSelect}
-            />
-        ),
-    }));
-    const pluginRows = [...builtInRows, ...installedRows];
-    // A changed model shows next to the summary, so two tools from one template can be told apart.
-    const toolRows = factory.tools.map((tool) => {
-        const { summary } = PREBUILT_TOOLS[tool.template];
-        const detail = tool.model ? `${summary} · ${tool.model}` : summary;
+    function rowOf(entry: ToolkitEntry) {
+        if (entry.collection === "plugins") {
+            return {
+                id: entry.id,
+                node: <PluginRow entry={entry} factory={factory} selection={selection} onSelect={onSelect} />,
+            };
+        }
         return {
-            id: tool.id,
+            id: entry.id,
             node: (
                 <LibraryRow
-                    item={{
-                        collection: "tools",
-                        id: tool.id,
-                    }}
-                    name={tool.name}
-                    detail={withGate(detail, factory.toolGates[tool.id])}
-                    isSelected={selection?.collection === "tools" && selection.id === tool.id}
+                    entry={entry}
+                    isSelected={selection?.collection === entry.collection && selection.id === entry.id}
                     onSelect={() => onSelect({
-                        collection: "tools",
-                        id: tool.id,
+                        collection: entry.collection,
+                        id: entry.id,
                     })}
                 />
             ),
         };
-    });
-    const connectionRows = factory.connections.map((connection) => ({
-        id: connection.id,
-        node: (
-            <LibraryRow
-                item={{
-                    collection: "connections",
-                    id: connection.id,
-                }}
-                name={connection.name}
-                detail={connection.service ? SERVICES[connection.service].title : connection.url || "No URL yet"}
-                isSelected={selection?.id === connection.id}
-                onSelect={() => onSelect({
-                    collection: "connections",
-                    id: connection.id,
-                })}
-            />
-        ),
-    }));
+    }
 
     return (
         <aside className="flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-r border-zinc-800 bg-zinc-950 p-3">
@@ -271,65 +235,57 @@ export function Library({
                 <AddButton onClick={onAddChannel} disabled={!hasFreeChannel}>Channel</AddButton>
                 <AddButton onClick={onAddSchedule}>Schedule</AddButton>
             </div>
-            <div className="mt-2 flex flex-col gap-0.5 border-t border-zinc-800 px-1 pt-4">
-                <h2 className="text-xs font-semibold tracking-wide text-zinc-300 uppercase">Agent toolkit</h2>
-                <p className="text-xs text-zinc-500">What agents can know and do. Drag onto the orchestrator or a subagent.</p>
+            <div className="mt-2 flex flex-col gap-2 border-t border-zinc-800 px-1 pt-4">
+                <div className="flex flex-col gap-0.5">
+                    <h2 className="text-xs font-semibold tracking-wide text-zinc-300 uppercase">Agent toolkit</h2>
+                    <p className="text-xs text-zinc-500">What agents can know and do. Drag onto an agent, or use the + on its card.</p>
+                </div>
+                <div className="relative">
+                    <input
+                        ref={searchRef}
+                        type="search"
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                                setQuery("");
+                                event.currentTarget.blur();
+                            }
+                        }}
+                        placeholder="Search"
+                        aria-label="Search the toolkit"
+                        className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-sm text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-600"
+                    />
+                    {!query && (
+                        <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-zinc-700 px-1 font-sans text-[10px] text-zinc-500">/</kbd>
+                    )}
+                </div>
             </div>
-            <Section
-                title="Skills"
-                count={factory.skills.length}
-                isOpen={isOpen("skills")}
-                onToggle={() => setOpen("skills", !isOpen("skills"))}
-                onAdd={() => {
-                    setOpen("skills", true);
-                    onAddSkill();
-                }}
-                onAddFolder={() => addFolder("skills")}
-            >
-                {factory.skills.length === 0 && <Empty>No skills yet.</Empty>}
-                {foldered("skills", skillRows)}
-            </Section>
-            <Section
-                title="Plugins"
-                count={pluginRows.length}
-                isOpen={isOpen("plugins")}
-                onToggle={() => setOpen("plugins", !isOpen("plugins"))}
-                onAdd={() => {
-                    setOpen("plugins", true);
-                    onOpenCatalog("plugins");
-                }}
-                onAddFolder={() => addFolder("plugins")}
-            >
-                {foldered("plugins", pluginRows)}
-            </Section>
-            <Section
-                title="Tools"
-                count={factory.tools.length}
-                isOpen={isOpen("tools")}
-                onToggle={() => setOpen("tools", !isOpen("tools"))}
-                onAdd={() => {
-                    setOpen("tools", true);
-                    onAddTool();
-                }}
-                onAddFolder={() => addFolder("tools")}
-            >
-                {factory.tools.length === 0 && <Empty>No tools yet.</Empty>}
-                {foldered("tools", toolRows)}
-            </Section>
-            <Section
-                title="Connections"
-                count={factory.connections.length}
-                isOpen={isOpen("connections")}
-                onToggle={() => setOpen("connections", !isOpen("connections"))}
-                onAdd={() => {
-                    setOpen("connections", true);
-                    onOpenCatalog("connections");
-                }}
-                onAddFolder={() => addFolder("connections")}
-            >
-                {factory.connections.length === 0 && <Empty>No connections yet.</Empty>}
-                {foldered("connections", connectionRows)}
-            </Section>
+            {ATTACHED_GROUPS.map(({ collection, label }) => {
+                const sectionMatches = matches.filter((entry) => entry.collection === collection);
+                if (isSearching && sectionMatches.length === 0) {
+                    return null;
+                }
+                const rows = sectionMatches.map(rowOf);
+                return (
+                    <Section
+                        key={collection}
+                        title={label}
+                        count={rows.length}
+                        isOpen={isSearching || isOpen(collection)}
+                        onToggle={() => setOpen(collection, !isOpen(collection))}
+                        onAdd={() => {
+                            setOpen(collection, true);
+                            addActions[collection]();
+                        }}
+                        onAddFolder={() => addFolder(collection)}
+                    >
+                        {rows.length === 0 && <Empty>No {label.toLowerCase()} yet.</Empty>}
+                        {foldered(collection, rows)}
+                    </Section>
+                );
+            })}
+            {isSearching && matches.length === 0 && <Empty>Nothing in the toolkit matches.</Empty>}
         </aside>
     );
 }
@@ -447,7 +403,7 @@ function SectionDropZone({
     const drop = useItemDrop(collection, onDropItem, true);
 
     return (
-        <div {...drop.handlers} className={`flex flex-col gap-1 rounded-md ${hasFolders ? "pb-3" : ""} ${drop.isOver ? "ring-1 ring-zinc-600" : ""}`}>
+        <div {...drop.handlers} className={`flex flex-col gap-0.5 rounded-md ${hasFolders ? "pb-3" : ""} ${drop.isOver ? "ring-1 ring-zinc-600" : ""}`}>
             {children}
         </div>
     );
@@ -456,6 +412,7 @@ function SectionDropZone({
 function FolderRow({
     folder,
     count,
+    isForcedOpen,
     isRenaming,
     onStartRename,
     onRename,
@@ -465,6 +422,7 @@ function FolderRow({
 }: {
     folder: LibraryFolder;
     count: number;
+    isForcedOpen: boolean;
     isRenaming: boolean;
     onStartRename: () => void;
     onRename: (name: string) => void;
@@ -477,6 +435,7 @@ function FolderRow({
         setIsOpen(true);
         onDropItem(itemId);
     }, false);
+    const showsItems = isOpen || isForcedOpen;
 
     return (
         <div data-folder {...drop.handlers} className={`rounded-md ${drop.isOver ? "bg-zinc-900 ring-1 ring-emerald-500/60" : ""}`}>
@@ -488,10 +447,10 @@ function FolderRow({
                         type="button"
                         onClick={() => setIsOpen(!isOpen)}
                         onDoubleClick={onStartRename}
-                        aria-expanded={isOpen}
+                        aria-expanded={showsItems}
                         className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-sm text-zinc-300"
                     >
-                        <span className="w-3 shrink-0 text-[10px] text-zinc-500">{isOpen ? "▾" : "▸"}</span>
+                        <span className="w-3 shrink-0 text-[10px] text-zinc-500">{showsItems ? "▾" : "▸"}</span>
                         <svg viewBox="0 0 16 16" fill="currentColor" className="h-3.5 w-3.5 shrink-0 text-zinc-500">
                             <path d="M1.5 3.5h5L8 5.5h6.5v7.5h-13z" />
                         </svg>
@@ -510,8 +469,8 @@ function FolderRow({
                     </span>
                 )}
             </div>
-            {isOpen && (
-                <div className="ml-3 flex flex-col gap-1 border-l border-zinc-800 py-0.5 pl-1">
+            {showsItems && (
+                <div className="ml-3 flex flex-col gap-0.5 border-l border-zinc-800 py-0.5 pl-1">
                     {children}
                     {count === 0 && <Empty>Drag items here.</Empty>}
                 </div>
@@ -545,20 +504,21 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (name: stri
     );
 }
 
+// One line per item. The detail shows on hover, and in the inspector once it's picked.
 function LibraryRow({
-    item,
-    name,
-    detail,
+    entry,
     isSelected,
     onSelect,
 }: {
-    item: LibraryItem;
-    name: string;
-    detail: string;
+    entry: ToolkitEntry;
     isSelected: boolean;
-    onSelect?: () => void;
+    onSelect: () => void;
 }) {
     function onDragStart(event: DragEvent) {
+        const item = {
+            collection: entry.collection,
+            id: entry.id,
+        };
         event.dataTransfer.setData(DRAG_MIME, JSON.stringify(item));
         event.dataTransfer.setData(sectionDragType(item.collection), item.id);
         event.dataTransfer.effectAllowed = "copyMove";
@@ -570,48 +530,52 @@ function LibraryRow({
             draggable
             onDragStart={onDragStart}
             onClick={onSelect}
-            className={`flex w-full cursor-grab flex-col rounded-md border px-2 py-1.5 text-left active:cursor-grabbing ${isSelected ? "border-zinc-500 bg-zinc-800" : "border-transparent hover:bg-zinc-900"}`}
+            title={entry.detail}
+            className={`flex w-full cursor-grab items-center gap-2 rounded-md border px-2 py-1 text-left text-sm text-zinc-100 active:cursor-grabbing ${isSelected ? "border-zinc-500 bg-zinc-800" : "border-transparent hover:bg-zinc-900"}`}
         >
-            <span className="flex items-center gap-2 text-sm text-zinc-100">
-                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: ITEM_COLORS[item.collection] }} />
-                <span className="truncate">{name}</span>
-            </span>
-            <span className="truncate pl-4 text-xs text-zinc-500">{detail}</span>
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: ITEM_COLORS[entry.collection] }} />
+            <span className="truncate">{entry.name}</span>
         </button>
     );
 }
 
-// Drags as one item. The chevron opens the tools and skills it brings.
+// Drags as one item. The chevron opens the tools and skills it brings. Catalog plugins bring
+// skills only.
 function PluginRow({
-    pluginId,
-    plugin,
+    entry,
     factory,
     selection,
     onSelect,
 }: {
-    pluginId: string;
-    plugin: Pick<Plugin, "title" | "description" | "clis" | "tools" | "skills">;
+    entry: ToolkitEntry;
     factory: FactoryData;
     selection: Selection;
     onSelect: (selection: Selection) => void;
 }) {
     const [isOpen, setIsOpen] = useState(false);
+    const builtIn = isPluginId(entry.id) ? PLUGINS[entry.id] : null;
+    const installed = factory.installedPlugins.find((plugin) => plugin.id === entry.id);
+    const cliTools = (builtIn?.clis ?? []).map((cli) => ({
+        name: cli.name,
+        detail: cli.programs.join(", "),
+    }));
+    const plainTools = (builtIn?.tools ?? []).map((tool) => ({
+        name: tool.name,
+        detail: tool.summary,
+    }));
+    const pluginTools = [...cliTools, ...plainTools];
+    const skills = builtIn?.skills ?? installed?.skills ?? [];
 
     return (
         <div className="flex flex-col">
-            <div className="flex items-start gap-1">
+            <div className="flex items-center gap-1">
                 <div className="min-w-0 flex-1">
                     <LibraryRow
-                        item={{
-                            collection: "plugins",
-                            id: pluginId,
-                        }}
-                        name={plugin.title}
-                        detail={plugin.description}
-                        isSelected={selection?.collection === "plugins" && selection.id === pluginId}
+                        entry={entry}
+                        isSelected={selection?.collection === "plugins" && selection.id === entry.id}
                         onSelect={() => onSelect({
                             collection: "plugins",
-                            id: pluginId,
+                            id: entry.id,
                         })}
                     />
                 </div>
@@ -619,32 +583,15 @@ function PluginRow({
                     type="button"
                     onClick={() => setIsOpen(!isOpen)}
                     aria-expanded={isOpen}
-                    aria-label={`Show what ${plugin.title} includes`}
-                    className="mt-1.5 rounded px-1.5 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-zinc-100"
+                    aria-label={`Show what ${entry.name} includes`}
+                    className="rounded px-1.5 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-zinc-100"
                 >
                     {isOpen ? "▾" : "▸"}
                 </button>
             </div>
             {isOpen && (
                 <div className="ml-4 flex flex-col gap-0.5 border-l border-zinc-800 py-1 pl-2">
-                    {plugin.clis.map((cli) => (
-                        <button
-                            key={cli.name}
-                            type="button"
-                            onClick={() => onSelect({
-                                collection: "pluginTools",
-                                id: cli.name,
-                            })}
-                            className={`flex flex-col rounded px-1.5 py-1 text-left ${selection?.collection === "pluginTools" && selection.id === cli.name ? "bg-zinc-800" : "hover:bg-zinc-900"}`}
-                        >
-                            <span className="flex items-center gap-1.5 text-xs text-zinc-200">
-                                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: ITEM_COLORS.tools }} />
-                                {cli.name}
-                            </span>
-                            <span className="truncate pl-3 text-[11px] text-zinc-500">{withGate(cli.programs.join(", "), factory.toolGates[cli.name])}</span>
-                        </button>
-                    ))}
-                    {plugin.tools.map((tool) => (
+                    {pluginTools.map((tool) => (
                         <button
                             key={tool.name}
                             type="button"
@@ -652,22 +599,17 @@ function PluginRow({
                                 collection: "pluginTools",
                                 id: tool.name,
                             })}
-                            className={`flex flex-col rounded px-1.5 py-1 text-left ${selection?.collection === "pluginTools" && selection.id === tool.name ? "bg-zinc-800" : "hover:bg-zinc-900"}`}
+                            title={withGate(tool.detail, factory.toolGates[tool.name])}
+                            className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-xs text-zinc-200 ${selection?.collection === "pluginTools" && selection.id === tool.name ? "bg-zinc-800" : "hover:bg-zinc-900"}`}
                         >
-                            <span className="flex items-center gap-1.5 text-xs text-zinc-200">
-                                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: ITEM_COLORS.tools }} />
-                                {tool.name}
-                            </span>
-                            <span className="truncate pl-3 text-[11px] text-zinc-500">{withGate(tool.summary, factory.toolGates[tool.name])}</span>
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: ITEM_COLORS.tools }} />
+                            <span className="truncate">{tool.name}</span>
                         </button>
                     ))}
-                    {plugin.skills.map((skill) => (
-                        <div key={skill.name} className="flex flex-col px-1.5 py-1">
-                            <span className="flex items-center gap-1.5 text-xs text-zinc-200">
-                                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: ITEM_COLORS.skills }} />
-                                {skill.name}
-                            </span>
-                            <span className="truncate pl-3 text-[11px] text-zinc-500">Skill</span>
+                    {skills.map((skill) => (
+                        <div key={skill.name} title={skill.description} className="flex items-center gap-1.5 px-1.5 py-0.5 text-xs text-zinc-200">
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: ITEM_COLORS.skills }} />
+                            <span className="truncate">{skill.name}</span>
                         </div>
                     ))}
                 </div>
@@ -688,11 +630,6 @@ function AddButton({ onClick, disabled, children }: { onClick: () => void; disab
             {children}
         </button>
     );
-}
-
-function withGate(detail: string, gate: Parameters<typeof gateDetail>[0]) {
-    const summary = gateDetail(gate);
-    return summary ? `${detail} · ${summary}` : detail;
 }
 
 function Empty({ children }: { children: ReactNode }) {

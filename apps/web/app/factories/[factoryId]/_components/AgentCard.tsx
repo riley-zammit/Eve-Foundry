@@ -20,6 +20,7 @@ export type AgentNode = Node<{
     onAttach: (agent: AgentData, item: LibraryItem) => void;
     onDetach: (agent: AgentData, item: AttachedItem) => void;
     onSelectItem: (item: LibraryItem) => void;
+    onOpenPicker: () => void;
     onOpenChat: () => void;
 }, "agent">;
 
@@ -31,10 +32,12 @@ const ACTIVITY_RING: Record<Highlight, string> = {
 };
 
 // The orchestrator and subagents share this card. The orchestrator is larger, pinned, and
-// glows, since the whole factory is built around it. Library items are dropped onto it.
+// glows, since the whole factory is built around it. Library items are dropped onto it, or
+// picked from the toolkit through its +.
 export function AgentCard({ data, selected }: NodeProps<AgentNode>) {
-    const { agent, isOrchestrator, modelTags, attached, highlight, chipHighlights, onAttach, onDetach, onSelectItem, onOpenChat } = data;
+    const { agent, isOrchestrator, modelTags, attached, highlight, chipHighlights, onAttach, onDetach, onSelectItem, onOpenPicker, onOpenChat } = data;
     const [isDropTarget, setIsDropTarget] = useState(false);
+    const label = isOrchestrator ? "Orchestrator" : `Subagent ${agent.slot}`;
 
     function onDragOver(event: DragEvent) {
         if (!event.dataTransfer.types.includes(DRAG_MIME)) {
@@ -69,7 +72,7 @@ export function AgentCard({ data, selected }: NodeProps<AgentNode>) {
     return (
         <div
             role="group"
-            aria-label={isOrchestrator ? "Orchestrator" : `Subagent ${agent.slot}`}
+            aria-label={label}
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}
@@ -115,7 +118,7 @@ export function AgentCard({ data, selected }: NodeProps<AgentNode>) {
                 <p className="line-clamp-2 text-xs text-zinc-400">
                     {(isOrchestrator ? agent.instructions : agent.description) || (isOrchestrator ? "No instructions yet." : "No delegation hint yet.")}
                 </p>
-                <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-dashed border-zinc-700 p-1.5">
+                <div className="relative flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-dashed border-zinc-700 p-1.5 pr-7">
                     <AttachedGroups
                         attached={attached}
                         highlights={chipHighlights}
@@ -123,6 +126,18 @@ export function AgentCard({ data, selected }: NodeProps<AgentNode>) {
                         onRemove={(item) => onDetach(agent, item)}
                         empty={<span className="px-1 text-[11px] text-zinc-500">Drop skills, plugins, tools, or connections here</span>}
                     />
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onOpenPicker();
+                        }}
+                        aria-label={`Add to ${label}`}
+                        title="Add skills, plugins, tools, or connections"
+                        className="nodrag absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded text-sm text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    >
+                        +
+                    </button>
                 </div>
             </div>
             {isOrchestrator ? (

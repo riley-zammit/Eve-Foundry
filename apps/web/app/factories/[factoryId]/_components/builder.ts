@@ -1,4 +1,4 @@
-import { isPluginId, PLUGINS, type AgentData, type BotChannelKind, type FactoryData, type ToolGate } from "@foundry/factory";
+import { isPluginId, PLUGINS, PREBUILT_TOOLS, SERVICES, type AgentData, type BotChannelKind, type FactoryData, type ToolGate } from "@foundry/factory";
 
 // Shared vocabulary for the builder's components.
 
@@ -25,6 +25,11 @@ export function gateDetail(gate: ToolGate | undefined) {
         notes.push("reviews the result");
     }
     return notes.join(" · ");
+}
+
+export function withGate(detail: string, gate: ToolGate | undefined) {
+    const summary = gateDetail(gate);
+    return summary ? `${detail} · ${summary}` : detail;
 }
 
 // A library item that can be dropped onto an agent.
@@ -93,6 +98,55 @@ export function attachedItems(agent: AgentData, factory: FactoryData): AttachedI
         name,
     }));
     return [...skillItems, ...pluginItems, ...toolItems, ...connectionItems];
+}
+
+// A toolkit item with one line about it, for the library and the agent card's picker.
+export type ToolkitEntry = AttachedItem & { detail: string };
+
+// Skills, plugins, tools, then connections: the library's order.
+export function toolkitEntries(factory: FactoryData): ToolkitEntry[] {
+    const skills = factory.skills.map((skill) => ({
+        collection: "skills" as const,
+        id: skill.id,
+        name: skill.name,
+        detail: skill.description,
+    }));
+    const builtInPlugins = Object.entries(PLUGINS).map(([pluginId, plugin]) => ({
+        collection: "plugins" as const,
+        id: pluginId,
+        name: plugin.title,
+        detail: plugin.description,
+    }));
+    const installedPlugins = factory.installedPlugins.map((plugin) => ({
+        collection: "plugins" as const,
+        id: plugin.id,
+        name: plugin.title,
+        detail: plugin.description,
+    }));
+    // A changed model shows next to the summary, so two tools from one template can be told apart.
+    const tools = factory.tools.map((tool) => {
+        const { summary } = PREBUILT_TOOLS[tool.template];
+        const detail = tool.model ? `${summary} · ${tool.model}` : summary;
+        return {
+            collection: "tools" as const,
+            id: tool.id,
+            name: tool.name,
+            detail: withGate(detail, factory.toolGates[tool.id]),
+        };
+    });
+    const connections = factory.connections.map((connection) => ({
+        collection: "connections" as const,
+        id: connection.id,
+        name: connection.name,
+        detail: connection.service ? SERVICES[connection.service].title : connection.url || "No URL yet",
+    }));
+    return [...skills, ...builtInPlugins, ...installedPlugins, ...tools, ...connections];
+}
+
+// Matches the name or the detail line, ignoring case and surrounding spaces.
+export function searchToolkit(entries: ToolkitEntry[], query: string) {
+    const needle = query.trim().toLowerCase();
+    return entries.filter((entry) => `${entry.name} ${entry.detail}`.toLowerCase().includes(needle));
 }
 
 // Null for a plugin that's gone, like one removed from the factory.

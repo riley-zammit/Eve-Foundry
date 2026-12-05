@@ -285,7 +285,7 @@ describe("loadFactoryConfig", () => {
 
 describe("getFactory", () => {
     // No plugin declares env vars yet, and storePluginSecret doesn't check names, so any name works.
-    const PLUGIN_ID = "image_editing";
+    const PLUGIN_ID = "browser";
     const SECRET_NAME = "API_TOKEN";
     const SECRET_VALUE = "hunter2-plaintext";
     const KEY_VALUE = "crm-key-plaintext";

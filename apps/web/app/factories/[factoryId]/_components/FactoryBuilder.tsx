@@ -77,6 +77,7 @@ import { withReferences, type MissingReferences } from "./references";
 import { DEFAULT_TIME, describeCron, toCron } from "./schedule";
 import { ToolCatalog } from "./ToolCatalog";
 import { ToolkitCatalog } from "./ToolkitCatalog";
+import { ToolkitPicker } from "./ToolkitPicker";
 import { TriggerCard, type TriggerNode } from "./TriggerCard";
 import { useStoredState } from "./useStoredState";
 
@@ -120,6 +121,8 @@ export function FactoryBuilder({
     // Which catalog is open, or null.
     const [catalogKind, setCatalogKind] = useState<CatalogKind | null>(null);
     const [isToolCatalogOpen, setIsToolCatalogOpen] = useState(false);
+    // The agent whose + opened the toolkit picker.
+    const [pickerAgentId, setPickerAgentId] = useState<string | null>(null);
     const [isEditing, setIsEditing] = useState(false);
     const [panelWidth, setPanelWidth] = useStoredState("foundry:panel-width", PANEL_DEFAULT_WIDTH);
     const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
@@ -726,6 +729,7 @@ export function FactoryBuilder({
                     collection,
                     id,
                 }),
+                onOpenPicker: () => setPickerAgentId(agent.id),
                 onOpenChat: () => setIsChatOpen(true),
             },
         };
@@ -862,6 +866,8 @@ export function FactoryBuilder({
         URL.revokeObjectURL(link.href);
     }
 
+    const pickerAgent = factory.agents.find((agent) => agent.id === pickerAgentId);
+
     const saveLabels = {
         saved: "Saved",
         saving: "Saving…",
@@ -984,6 +990,15 @@ export function FactoryBuilder({
                     onAddPlugin={addCatalogPlugin}
                     onAddCustom={() => addConnection()}
                     onClose={() => setCatalogKind(null)}
+                />
+            )}
+            {pickerAgent && (
+                <ToolkitPicker
+                    agent={pickerAgent}
+                    factory={factory}
+                    onAttach={attach}
+                    onDetach={detach}
+                    onClose={() => setPickerAgentId(null)}
                 />
             )}
             {isToolCatalogOpen && (

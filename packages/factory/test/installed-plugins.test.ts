@@ -128,9 +128,9 @@ describe("attachablePluginIds", () => {
         const acmePlugin = await installPlugin(acme.id, SALES);
         const globexPlugin = await installPlugin(globex.id, SALES);
 
-        const ids = await attachablePluginIds(acme.id, ["image_editing", acmePlugin.id, globexPlugin.id, "made-up"]);
+        const ids = await attachablePluginIds(acme.id, ["browser", acmePlugin.id, globexPlugin.id, "made-up"]);
 
-        expect(ids).toEqual(["image_editing", acmePlugin.id]);
+        expect(ids).toEqual(["browser", acmePlugin.id]);
     });
 });
 
@@ -139,14 +139,14 @@ describe("uninstallPlugin", () => {
         const factory = await createFactory("Acme");
         const [orchestrator] = factory.agents;
         const plugin = await installPlugin(factory.id, SALES);
-        await setAgentPlugins(orchestrator.id, ["image_editing", plugin.id]);
+        await setAgentPlugins(orchestrator.id, ["browser", plugin.id]);
 
         await uninstallPlugin(factory.id, plugin.id);
 
         const remaining = await getDb().installedPlugin.count();
         expect(remaining).toBe(0);
         const agent = await getDb().agent.findUniqueOrThrow({ where: { id: orchestrator.id } });
-        expect(agent.plugins).toEqual(["image_editing"]);
+        expect(agent.plugins).toEqual(["browser"]);
     });
 
     it("leaves another factory's plugin alone", async () => {
@@ -183,7 +183,7 @@ describe("loadFactoryConfig", () => {
                 skillId: ownSkill.id,
             },
         });
-        await setAgentPlugins(orchestrator.id, ["image_editing", plugin.id]);
+        await setAgentPlugins(orchestrator.id, ["browser", plugin.id]);
 
         const [config] = await loadFactoryConfig(factory.id);
 
@@ -191,7 +191,7 @@ describe("loadFactoryConfig", () => {
         expect(skillNames).toEqual(["house-style", "account-research"]);
         expect(config.skills[1]).toEqual(SALES.skills[0]);
         // Built-in plugins bring tools too, so only they stay in `plugins`.
-        expect(config.plugins).toEqual(["image_editing"]);
+        expect(config.plugins).toEqual(["browser"]);
     });
 
     it("leaves out installed plugins the agent doesn't list", async () => {

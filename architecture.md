@@ -532,12 +532,12 @@ eve's MCP connections have no hook for a tool's result, so `agent/lib/mcp-tools.
 ### Plugins
 A plugin bundles tools, such as sandbox CLIs, with the skills that teach an agent to use them. It's one library item: dragging it onto an agent attaches all of it, and the library row expands to show what's inside.
 
-- **Catalog:** `packages/factory/src/plugins.ts`, in code like tool templates. `Agent.plugins` stores the ids. Today: `web_search` (Web Search), `image_editing` (ImageMagick), `video_editing` (ffmpeg), and `browser` (see [Browser](#browser)). None needs credentials yet.
+- **Catalog:** `packages/factory/src/plugins.ts`, in code like tool templates. `Agent.plugins` stores the ids. Today: `web_search` (Web Search) and `browser` (see [Browser](#browser)). No plugin brings a sandbox CLI right now, but the CLI support below stays for the next one. None needs credentials yet.
 - **Install:** `agent/sandbox.ts` installs every plugin's apt packages in the snapshot's `prepare`, so sessions start with them. Adding a plugin means a rebuild.
 - **Tools:** each CLI becomes one `defineTool` (`agent/lib/plugins/cli.ts`). It takes `command: string[]`, checks the program against the CLI's allow list, and single-quotes every argument, so there's no shell to escape into. `show` returns output images to the model.
 - **Web Search:** `web_search` (our `defineTool` running AI Gateway's Exa search; a small fixed model, `openai/gpt-5.4-nano`, makes one forced call and the tool returns the raw results: title, URL, date, excerpts; filters `domains`, `category`, `since`) and eve's `web_fetch`. Both run in the agent, outside the sandbox. Like other plugin tools, they can pause before they run but can't review results.
 - **Skills:** added after the factory's own skills, so a plugin skill wins a name clash.
-- **Gates:** keyed by tool name (`ffmpeg`). Only "before it runs" for now; result review needs a top-level workflow tool per CLI.
+- **Gates:** keyed by tool name (`web_search`). Only "before it runs" for now; result review needs a top-level workflow tool per CLI.
 - **Inspector:** clicking a plugin lists each tool exactly as the model gets it: description, inputs, allowed programs, packages. One source, `cliToolSpec`, feeds both the tool and the panel.
 - **Credentials:** a plugin declares the env vars its CLIs read (`env`), so any auth style fits.
   - **Stored** per factory in Postgres (`PluginSecret`), so schedules work without sign-in. AES-256-GCM under `FOUNDRY_SECRETS_KEY` (`packages/factory/src/secrets.ts`), bound to factory/plugin/name. No external vault.
