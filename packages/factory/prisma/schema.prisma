@@ -98,6 +98,7 @@ model Factory {
     tools            Tool[]
     pluginSecrets    PluginSecret[]
     installedPlugins InstalledPlugin[]
+    chats            Chat[]
 
     @@index([ownerId])
 }
@@ -333,6 +334,23 @@ model Channel {
 
     @@unique([factoryId, kind])
     @@unique([kind, placeId])
+}
+
+// A conversation with a factory's orchestrator: one eve session, from any channel. eve keeps the
+// messages but can't list sessions, so agent/hooks/chats.ts records each one as it takes messages in.
+model Chat {
+    // The eve session's id.
+    sessionId     String   @id
+    factoryId     String
+    factory       Factory  @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+    // The channel kind it came from (CHANNEL_KINDS in src/index.ts).
+    channel       String
+    // Its first message's text.
+    title         String   @default("")
+    createdAt     DateTime @default(now())
+    lastMessageAt DateTime @default(now())
+
+    @@index([factoryId, lastMessageAt])
 }
 
 model Schedule {

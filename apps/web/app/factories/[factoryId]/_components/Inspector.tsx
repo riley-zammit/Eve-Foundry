@@ -38,6 +38,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { channelPlace, startChannelLink, type ChannelBots, type ChannelLinkCode } from "../../channels";
 import type { GatewayModel } from "../../models";
+import { parseSkillMarkdown } from "../../plugin-catalog/marketplace";
 import type { AgentTrace } from "./activity";
 import { attachedItems, CHANNEL_LABELS, gateDetail, connectionToolId, linkedPlace, parseConnectionToolId, type AttachedItem, type Collection, type LinkPlace, type Selection } from "./builder";
 import { AttachedGroups } from "./ItemChip";
@@ -769,6 +770,8 @@ function SkillForm({ skill, factory, onEdit, onRemove, onAttachReferences, onSel
             <ReadOnly label="When to load">
                 {skill.description ? <p className="text-sm whitespace-pre-wrap text-zinc-300">{skill.description}</p> : <NotSet />}
             </ReadOnly>
+            {/* Above the content, so a long skill doesn't push it out of view. */}
+            <UsedBy factory={factory} itemId={skill.id} onSelect={onSelect} />
             <ReadOnly label="Content">
                 {skill.content ? (
                     <pre className="rounded-md border border-zinc-800 bg-zinc-900/50 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">{skill.content}</pre>
@@ -776,7 +779,6 @@ function SkillForm({ skill, factory, onEdit, onRemove, onAttachReferences, onSel
                     <NotSet />
                 )}
             </ReadOnly>
-            <UsedBy factory={factory} itemId={skill.id} onSelect={onSelect} />
             <DeleteButton label="Delete skill" onClick={() => onRemove("skills", skill.id)} />
             {isEditing && (
                 <SkillEditor
@@ -818,6 +820,17 @@ function SkillEditor({
         ...draft,
         ...patch,
     });
+
+    // A pasted SKILL.md fills in the name and when to load from its frontmatter, which the content
+    // then drops, as it does for a plugin's skills.
+    function editContent(text: string) {
+        const parsed = parseSkillMarkdown(text);
+        edit({
+            name: toSlug(parsed.name) || draft.name,
+            description: parsed.description || draft.description,
+            content: parsed.content,
+        });
+    }
 
     function save(added: MissingReferences[]) {
         onSave(draft, added);
@@ -861,7 +874,7 @@ function SkillEditor({
                 className={`${inputClass} min-h-[45vh] font-mono text-xs leading-relaxed`}
                 value={draft.content}
                 options={options}
-                onChange={(content) => edit({ content })}
+                onChange={editContent}
             />
         </EditorModal>
     );

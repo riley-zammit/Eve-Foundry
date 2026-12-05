@@ -11,6 +11,7 @@ import {
     type ToolGate,
 } from "@foundry/factory";
 import { defineAgent, defineDynamic, type DynamicModelContext } from "eve";
+import type { SessionContext } from "eve/context";
 import { defineInstructions, defineDynamic as defineDynamicInstructions } from "eve/instructions";
 import { defineSkill, defineDynamic as defineDynamicSkills } from "eve/skills";
 import { defineDynamic as defineDynamicTools, defineTool, type ToolDefinition } from "eve/tools";
@@ -85,7 +86,7 @@ function withDescription<T extends ToolDefinition<any, any>>(tool: T, descriptio
     } as T);
 }
 
-function factoryIdOf(ctx: DynamicModelContext) {
+export function factoryIdOf(ctx: { session: Pick<SessionContext["session"], "auth"> }) {
     const factoryId = ctx.session.auth.initiator?.attributes.factoryId;
     if (typeof factoryId !== "string") {
         return null;

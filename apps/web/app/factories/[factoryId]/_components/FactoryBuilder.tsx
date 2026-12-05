@@ -68,6 +68,7 @@ import {
     type Selection,
 } from "./builder";
 import type { CatalogKind } from "./catalog-kind";
+import { ChatList } from "./ChatList";
 import { FactoryChat } from "./FactoryChat";
 import { FanoutCard, type FanoutNode } from "./FanoutCard";
 import { Inspector, type EditEntity } from "./Inspector";
@@ -883,18 +884,23 @@ export function FactoryBuilder({
                 </button>
             </header>
             <div className="flex min-h-0 flex-1">
-                <Library
-                    factory={factory}
-                    selection={selection}
-                    onSelect={select}
-                    onAddSkill={addSkill}
-                    onOpenCatalog={setCatalogKind}
-                    onAddTool={() => setIsToolCatalogOpen(true)}
-                    onAddSubagent={addSubagent}
-                    onAddChannel={addChannel}
-                    onAddSchedule={addSchedule}
-                    onEditFolders={editFolders}
-                />
+                {/* The chat's list of conversations takes the library's place while it's open. */}
+                {isChatOpen ? (
+                    <ChatList factoryId={factory.id} currentSessionId={session.session?.sessionId ?? null} isWorking={working} />
+                ) : (
+                    <Library
+                        factory={factory}
+                        selection={selection}
+                        onSelect={select}
+                        onAddSkill={addSkill}
+                        onOpenCatalog={setCatalogKind}
+                        onAddTool={() => setIsToolCatalogOpen(true)}
+                        onAddSubagent={addSubagent}
+                        onAddChannel={addChannel}
+                        onAddSchedule={addSchedule}
+                        onEditFolders={editFolders}
+                    />
+                )}
                 <div className="flex-1">
                     <ReactFlow
                         nodes={nodes}

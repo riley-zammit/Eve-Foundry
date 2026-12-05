@@ -89,6 +89,32 @@ test("a new skill can be attached before its save finishes", async ({ page }) =>
     expect(links).toEqual([{ agentId: factory.orchestratorId, skillId: skills[0].id }]);
 });
 
+test("pasting a SKILL.md fills in its name and when to load, and keeps only the body", async ({ page }) => {
+    const factory = await openSupportDesk(page);
+    const skillMarkdown = [
+        "---",
+        "name: Account Research",
+        "description: Research a company before a call.",
+        "---",
+        "",
+        "# Account research",
+    ].join("\n");
+
+    await page.getByRole("button", { name: "New Skills", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: /^Edit skill/ });
+    await editor.getByLabel("Content (markdown)").fill(skillMarkdown);
+    await expect(editor.getByLabel("Name")).toHaveValue("account_research");
+    await expect(editor.getByLabel("When to load")).toHaveValue("Research a company before a call.");
+    await expect(editor.getByLabel("Content (markdown)")).toHaveValue("# Account research");
+    await editor.getByRole("button", { name: "Save" }).click();
+    await waitForSaved(page);
+
+    const skill = await db().skill.findFirstOrThrow({ where: { factoryId: factory.id } });
+    expect(skill.name).toBe("account_research");
+    expect(skill.description).toBe("Research a company before a call.");
+    expect(skill.content).toBe("# Account research");
+});
+
 test("subagents stop at three, and deleting a skill detaches it from every agent", async ({ page }) => {
     const factory = await openSupportDesk(page, [{ name: "triage" }]);
     const orchestratorCard = page.getByRole("group", { name: "Orchestrator" });

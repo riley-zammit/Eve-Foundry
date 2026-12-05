@@ -176,6 +176,16 @@ export type ScheduleData = {
     y: number;
 };
 
+// A conversation with the orchestrator, as the builder lists it. Read-only: the agent records them.
+export type ChatSummary = {
+    sessionId: string;
+    // A channel kind (CHANNEL_KINDS).
+    channel: string;
+    // Its first message's text. Empty when that message had none, like a lone file.
+    title: string;
+    lastMessageAt: Date;
+};
+
 // Library sections that can hold folders. Folders only organize the builder's sidebar;
 // agents never see them. An item sits in at most one folder of its own section.
 export const FOLDER_COLLECTIONS = ["skills", "plugins", "tools", "connections"] as const;

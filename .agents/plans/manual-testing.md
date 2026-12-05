@@ -39,6 +39,12 @@ Extra checks:
 - [ ] Sign in with a different Google account than your usual one (account picker shows).
 - [ ] Optional: Google Calendar `list_events` and `create_event`.
 
+USER FEEDBACK:
+we need instructions inline (on the right panel)
+on how to create and configure your own google oauth app. as a user i
+should be able to follow Foundry's instructinos to connect. that goes
+for ALL connections
+
 ### 2. MCP OAuth through Vercel Connect
 
 The default for any MCP server when the OIDC token is present. Works on localhost and deployed.
@@ -64,6 +70,8 @@ Extra checks:
 - [ ] Sign in to a second connection on the same server. It reuses the cached `RegisteredClient` rather than registering again.
 - [ ] Leave the chat idle until the access token expires (or set `expiresAt` in the past in the DB). The next call refreshes on its own.
 
+USER FEEDBACK: How is a user supposed to use Foundry with only one at a time? we need both live.
+
 ### 4. MCP OAuth with a client metadata document
 
 Deployed only: the auth server has to fetch `<origin>/oauth/client-metadata.json` over public https.
@@ -72,6 +80,8 @@ Deployed only: the auth server has to fetch `<origin>/oauth/client-metadata.json
 - [ ] **Neon** and **Vercel** both support client metadata documents.
 
 ⚠️ Today this path is close to unreachable. On Vercel the OIDC token is always there, so Connect runs the sign-in unless it refuses the server. There's no switch to force this path. Treat this section as "check the document is served" until there's a way to skip Connect.
+
+USER FEEDBACK: Maybe we get rid of this path?
 
 ### 5. API key in a header
 

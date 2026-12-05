@@ -6,6 +6,7 @@ import { actAs, RedirectError, rowsOf } from "../../../../test/support/actions";
 import { resetDatabase } from "../../../../test/support/database";
 import * as actions from "../../app/factories/actions";
 import * as channels from "../../app/factories/channels";
+import * as chats from "../../app/factories/chats";
 import * as connect from "../../app/factories/connect";
 
 vi.mock("next/headers", async () => (await import("../../../../test/support/actions")).nextHeaders);
@@ -104,6 +105,7 @@ const ACTION_CALLS: Record<string, (seed: Seed) => Promise<unknown>> = {
     startChannelLink: (seed) => channels.startChannelLink(seed.factoryId, seed.channelId),
     channelPlace: (seed) => channels.channelPlace(seed.factoryId, seed.channelId),
     unlinkChannel: (seed) => channels.unlinkChannel(seed.factoryId, seed.channelId),
+    listChats: (seed) => chats.listChats(seed.factoryId),
 };
 
 // Ada's factory, with one of everything an action could change.
@@ -216,7 +218,7 @@ beforeEach(async () => {
 });
 
 it("covers every exported action", () => {
-    const exported = { ...actions, ...connect, ...channels };
+    const exported = { ...actions, ...connect, ...channels, ...chats };
     const exportedActions = Object.entries(exported).filter(([, value]) => typeof value === "function");
     const actionNames = exportedActions.map(([name]) => name);
     const checkedNames = actionNames.filter((name) => name !== "createFactory");
